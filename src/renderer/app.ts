@@ -78,12 +78,19 @@ function renderGrants() {
   $('#grants').innerHTML = grants
     .map((g) => {
       const a = agents.find((x) => x.id === g.agentId);
-      const head = `<b style="color:${esc(a?.color)}">${esc(a?.name)}</b> ${g.status === 'pending' ? 'pede' : 'tem'} controle do desktop em: <b>${g.windows.map(esc).join(', ')}</b> <span class="note">— ${esc(g.reason)} (pedido por ${esc(g.requestedBy)})</span>`;
+      const head = `<b data-fg="${esc(a?.color)}">${esc(a?.name)}</b> ${g.status === 'pending' ? 'pede' : 'tem'} controle do desktop em: <b>${g.windows.map(esc).join(', ')}</b> <span class="note">— ${esc(g.reason)} (pedido por ${esc(g.requestedBy)})</span>`;
       const btns = g.status === 'pending' ? `<button class="primary small" data-g="${g.id}" data-d="granted">Autorizar só estas janelas</button><button class="small" data-g="${g.id}" data-d="denied">Negar</button>` : `<button class="danger small" data-g="${g.id}" data-d="revoked">Revogar</button>`;
-      return `<div class="grant ${g.status}">${head}<span style="margin-left:auto;display:flex;gap:6px">${btns}</span></div>`;
+      return `<div class="grant ${g.status}">${head}<span class="grant-actions">${btns}</span></div>`;
     })
     .join('');
+  paint($('#grants'));
   $('#grants').querySelectorAll<HTMLButtonElement>('button[data-g]').forEach((b) => b.addEventListener('click', () => act(() => rpc('decideDesk', { id: b.dataset.g, decision: b.dataset.d }))));
+}
+
+/** CSP forbids inline style attributes; colours are applied through the CSSOM instead. */
+function paint(root: ParentNode = document) {
+  root.querySelectorAll<HTMLElement>("[data-bg]").forEach((el) => (el.style.background = el.dataset.bg!));
+  root.querySelectorAll<HTMLElement>("[data-fg]").forEach((el) => (el.style.color = el.dataset.fg!));
 }
 
 function cell(v: number | undefined, unit = '') {
@@ -103,7 +110,7 @@ function renderFloors() {
         .map((a) => {
           const m = metrics.find((x) => x.agentId === a.id);
           return `<div class="card" data-agent="${a.id}">
-            <div class="avatar" style="background:${esc(a.color)}">${esc(a.avatar)}<span class="dot ${m?.status}"></span></div>
+            <div class="avatar" data-bg="${esc(a.color)}">${esc(a.avatar)}<span class="dot ${m?.status}"></span></div>
             <div><div class="name">${esc(a.name)}</div><div class="role">${esc(a.role)}</div>
             <div><span class="badge">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}</span>${m?.simulated ? '<span class="badge sim">SIMULADO · sem IA</span>' : ''}${m?.deskActions ? `<span class="badge desk">cursor ${m.deskActions}</span>` : ''}</div>
             <div class="now">${m?.status === 'running' ? '▶ ' + esc(m.currentTask) : esc(m?.status ?? 'idle')}</div></div></div>`;
@@ -112,14 +119,14 @@ function renderFloors() {
       const live = ms
         .map((m) => {
           const a = agents.find((x) => x.id === m.agentId)!;
-          return `<tr><td><b style="color:${esc(a.color)}">${esc(a.name)}</b></td><td>${esc(m.status)}</td><td>${esc(m.currentTask ?? '—')}</td><td class="num">${dur(m.activeMs)}</td><td class="num">${dur(m.waitingMs)}</td><td>${esc(m.lastAction ?? '—')}</td><td>${ago(m.lastActionAt)}</td></tr>`;
+          return `<tr><td><b data-fg="${esc(a.color)}">${esc(a.name)}</b></td><td>${esc(m.status)}</td><td>${esc(m.currentTask ?? '—')}</td><td class="num">${dur(m.activeMs)}</td><td class="num">${dur(m.waitingMs)}</td><td>${esc(m.lastAction ?? '—')}</td><td>${ago(m.lastActionAt)}</td></tr>`;
         })
         .join('');
       const deliv = ms
         .map((m) => {
           const a = agents.find((x) => x.id === m.agentId)!;
           const hasRuns = m.tasksDone + m.tasksFailed > 0;
-          return `<tr><td><b style="color:${esc(a.color)}">${esc(a.name)}</b></td><td class="num">${m.tasksDone}${m.tasksFailed ? ` <span class="minus">(${m.tasksFailed} falhou)</span>` : ''}</td>
+          return `<tr><td><b data-fg="${esc(a.color)}">${esc(a.name)}</b></td><td class="num">${m.tasksDone}${m.tasksFailed ? ` <span class="minus">(${m.tasksFailed} falhou)</span>` : ''}</td>
             ${hasRuns ? `<td class="num">${m.testsPassed}✓ ${m.testsFailed ? `<span class="minus">${m.testsFailed}✗</span>` : ''}</td>` : '<td class="na">—</td>'}
             ${cell(hasRuns ? m.files : undefined)}<td class="num">${hasRuns ? `<span class="plus">+${m.linesAdded}</span> <span class="minus">−${m.linesRemoved}</span>` : '<span class="na">—</span>'}</td>
             ${cell(hasRuns ? m.artifacts : undefined)}<td class="num">${m.deskActions}</td></tr>`;
@@ -130,8 +137,9 @@ function renderFloors() {
         .map((t) => {
           const a = agents.find((x) => x.id === t.agentId);
           const deps = t.dependsOn.length ? `<span class="note">depende de ${t.dependsOn.length}</span>` : '';
-          const tests = t.result?.tests ? (t.result.tests.passed ? '<span class="plus">passou</span>' : '<span class="minus">falhou</span>') : '<span class="na">—</span>';
-          return `<tr><td>${esc(t.title)} ${deps}${t.depth ? ` <span class="note">subtarefa nível ${t.depth}</span>` : ''}</td><td><b style="color:${esc(a?.color)}">${esc(a?.name)}</b></td><td>${esc(t.status)}${t.error ? ` <span class="minus" title="${esc(t.error)}">⚠ ${esc(t.error.slice(0, 60))}</span>` : ''}</td><td>${tests}</td>
+          const tr = t.result?.tests;
+          const tests = !tr ? '<span class="na">—</span>' : tr.count === 0 ? '<span class="na">nenhum teste nesta cópia</span>' : tr.passed ? `<span class="plus">passou (${tr.count ?? '?'})</span>` : `<span class="minus">falhou${tr.count ? ` (${tr.count})` : ''}</span>`;
+          return `<tr><td>${esc(t.title)} ${deps}${t.depth ? ` <span class="note">subtarefa nível ${t.depth}</span>` : ''}</td><td><b data-fg="${esc(a?.color)}">${esc(a?.name)}</b></td><td>${esc(t.status)}${t.error ? ` <span class="minus" title="${esc(t.error)}">⚠ ${esc(t.error.slice(0, 60))}</span>` : ''}</td><td>${tests}</td>
             <td>${t.result ? `<button class="small" data-diff="${t.id}">Diff (${t.result.files.length})</button>` : ''} ${t.status === 'done' && t.result?.commit ? `<button class="small" data-apply="${t.id}">Aplicar na cópia</button>` : ''}</td></tr>`;
         })
         .join('');
@@ -147,6 +155,7 @@ function renderFloors() {
       </section>`;
     })
     .join('');
+  paint();
   document.querySelectorAll<HTMLElement>('.card').forEach((c) => c.addEventListener('click', () => openAgent(c.dataset.agent)));
   document.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => b.addEventListener('click', () => showDiff(b.dataset.diff!)));
   document.querySelectorAll<HTMLButtonElement>('[data-apply]').forEach((b) =>
@@ -211,6 +220,7 @@ async function openAgent(id?: string) {
         ? `<table><tr><th>Tarefa</th><th>Status</th><th>Arq.</th><th>Linhas</th><th>Testes</th></tr>${hist.map((h) => `<tr><td>${esc(h.title)}</td><td>${esc(h.status)}</td><td class="num">${h.result?.files ?? '—'}</td><td class="num">${h.result ? `+${h.result.linesAdded}/−${h.result.linesRemoved}` : '—'}</td><td>${h.result?.tests === undefined ? '—' : h.result.tests ? '✓' : '✗'}</td></tr>`).join('')}</table>`
         : '<p class="note">Nenhuma tarefa ainda.</p>'
     }</div>${a ? `<p class="note">Criado por ${esc(a.createdBy)} em ${esc(a.createdAt)}</p>` : ''}</div></div>`;
+  paint($('#drawer-body'));
   const dlg = $<HTMLDialogElement>('#drawer');
   dlg.showModal();
   $('#save').addEventListener('click', async (e) => {
@@ -243,9 +253,10 @@ async function renderEvents() {
     .reverse()
     .map((e) => {
       const a = agents.find((x) => x.id === e.agentId);
-      return `<div class="ev"><span class="k">${e.ts.slice(11, 19)}</span><span>${esc(e.kind)}${e.simulated ? ' <span class="badge sim">sim</span>' : ''}</span><span><b style="color:${esc(a?.color)}">${esc(a?.name ?? '')}</b> ${esc(e.action)}</span><span class="note">${esc(JSON.stringify(e.data).slice(0, 220))}</span></div>`;
+      return `<div class="ev"><span class="k">${e.ts.slice(11, 19)}</span><span>${esc(e.kind)}${e.simulated ? ' <span class="badge sim">sim</span>' : ''}</span><span><b data-fg="${esc(a?.color)}">${esc(a?.name ?? '')}</b> ${esc(e.action)}</span><span class="note">${esc(JSON.stringify(e.data).slice(0, 220))}</span></div>`;
     })
     .join('');
+  paint($('#events'));
 }
 
 async function refresh() {

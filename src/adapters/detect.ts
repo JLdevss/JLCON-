@@ -1,7 +1,7 @@
 import type { IntegrationStatus } from './types.js';
 import type { ProviderId } from '../core/types.js';
 import { execText } from './process.js';
-import { locateClaude, locateCodex, locateDeskcrew, locateSimple } from './locate.js';
+import { locateClaude, locateCodex, locateDeskcrew, onPath } from './locate.js';
 
 /** Last runtime failure per provider (e.g. "out of credits"), recorded by the orchestrator. */
 export const lastRuntimeError = new Map<string, string>();
@@ -25,7 +25,7 @@ async function codex(): Promise<IntegrationStatus> {
   const help = await execText(bin.command, [...bin.prefixArgs, 'exec', '--help']);
   const loggedIn = /logged in/i.test(auth.stdout + auth.stderr);
   const compatible = help.stdout.includes('--json') && help.stdout.includes('--ignore-user-config');
-  return finish({ ...base, installed: true, authenticated: loggedIn, compatible, version: v.stdout.trim(), path: bin.path, detail: (auth.stdout + auth.stderr).trim().split('\n')[0] || 'sem status' });
+  return finish({ ...base, installed: true, authenticated: loggedIn, compatible, version: v.stdout.trim(), path: bin.path, detail: `${(auth.stdout + auth.stderr).trim().split('\n')[0] || 'sem status'} · créditos/limites só aparecem ao rodar uma sessão` });
 }
 
 async function claude(): Promise<IntegrationStatus> {
@@ -46,11 +46,13 @@ async function claude(): Promise<IntegrationStatus> {
 }
 
 async function simpleCli(provider: ProviderId, label: string, name: string, note: string): Promise<IntegrationStatus> {
-  const bin = locateSimple(name);
+  const p = onPath(name);
   const base = { provider, label, kind: 'cli' as const, adapterImplemented: false };
-  if (!bin) return finish({ ...base, installed: false, authenticated: false, compatible: false, detail: `${name} não encontrado` });
-  const v = await execText(bin.command, ['--version']);
-  return finish({ ...base, installed: true, authenticated: 'unknown', compatible: 'unknown', version: (v.stdout || v.stderr).trim().split('\n')[0], path: bin.path, detail: note });
+  if (!p) return finish({ ...base, installed: false, authenticated: false, compatible: false, detail: `${name} não encontrado` });
+  // npm .cmd shims are not executed (no shell); their version stays unknown until an adapter exists.
+  const v = /\.(cmd|bat)$/i.test(p) ? undefined : await execText(p, ['--version']);
+  const version = v ? (v.stdout || v.stderr).trim().split('\n')[0] || undefined : undefined;
+  return finish({ ...base, installed: true, authenticated: 'unknown', compatible: 'unknown', version, path: p, detail: note });
 }
 
 async function deskcrew(): Promise<IntegrationStatus> {

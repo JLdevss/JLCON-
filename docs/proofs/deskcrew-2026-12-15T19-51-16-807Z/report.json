@@ -1,0 +1,465 @@
+{
+  "ranAt": "2026-12-15T19:51:19.084Z",
+  "platform": "win32 10.0.26300",
+  "provider": "simulated",
+  "agents": 4,
+  "pass": true,
+  "refusedCrossWindow": "deskAct: no desktop grant for window \"JLCON Prova 2\"",
+  "maxOverlappingClicks": 4,
+  "sessions": [
+    {
+      "agent": "Cursor-1",
+      "pid": 13648,
+      "startedAt": "2026-12-15T19:51:19.086Z",
+      "endedAt": "2026-12-15T19:51:20.522Z"
+    },
+    {
+      "agent": "Cursor-2",
+      "pid": 19320,
+      "startedAt": "2026-12-15T19:51:19.089Z",
+      "endedAt": "2026-12-15T19:51:20.413Z"
+    },
+    {
+      "agent": "Cursor-3",
+      "pid": 14504,
+      "startedAt": "2026-12-15T19:51:19.093Z",
+      "endedAt": "2026-12-15T19:51:20.447Z"
+    },
+    {
+      "agent": "Cursor-4",
+      "pid": 7396,
+      "startedAt": "2026-12-15T19:51:19.097Z",
+      "endedAt": "2026-12-15T19:51:20.513Z"
+    }
+  ],
+  "tasks": [
+    {
+      "title": "Clicar em \"Agente 1 clicar\"",
+      "agent": "Cursor-1",
+      "status": "done"
+    },
+    {
+      "title": "Clicar em \"Agente 2 clicar\"",
+      "agent": "Cursor-2",
+      "status": "done"
+    },
+    {
+      "title": "Clicar em \"Agente 3 clicar\"",
+      "agent": "Cursor-3",
+      "status": "done"
+    },
+    {
+      "title": "Clicar em \"Agente 4 clicar\"",
+      "agent": "Cursor-4",
+      "status": "done"
+    }
+  ],
+  "windows": [
+    {
+      "window": "JLCON Prova 1",
+      "button": "Agente 1 clicar",
+      "clicks": 1,
+      "at": "2026-12-15T19:51:19.9576869Z",
+      "expectedAgent": "Cursor-1",
+      "clickedByEvent": [
+        "Cursor-1"
+      ]
+    },
+    {
+      "window": "JLCON Prova 2",
+      "button": "Agente 2 clicar",
+      "clicks": 1,
+      "at": "2026-12-15T19:51:19.9122772Z",
+      "expectedAgent": "Cursor-2",
+      "clickedByEvent": [
+        "Cursor-2"
+      ]
+    },
+    {
+      "window": "JLCON Prova 3",
+      "button": "Agente 3 clicar",
+      "clicks": 1,
+      "at": "2026-12-15T19:51:19.9390105Z",
+      "expectedAgent": "Cursor-3",
+      "clickedByEvent": [
+        "Cursor-3"
+      ]
+    },
+    {
+      "window": "JLCON Prova 4",
+      "button": "Agente 4 clicar",
+      "clicks": 1,
+      "at": "2026-12-15T19:51:19.9475748Z",
+      "expectedAgent": "Cursor-4",
+      "clickedByEvent": [
+        "Cursor-4"
+      ]
+    }
+  ],
+  "deskcrewLog": [
+    "2026-12-15 19:51:19Z Cursor-2 ok windows \"JLCON Prova 2\"  ->  w9 \"JLCON Prova 2\" powershell",
+    "2026-12-15 19:51:19Z Cursor-3 ok windows \"JLCON Prova 3\"  ->  w10 \"JLCON Prova 3\" powershell",
+    "2026-12-15 19:51:19Z Cursor-4 ok windows \"JLCON Prova 4\"  ->  w11 \"JLCON Prova 4\" powershell",
+    "2026-12-15 19:51:19Z Cursor-1 ok windows \"JLCON Prova 1\"  ->  w12 \"JLCON Prova 1\" powershell",
+    "2026-12-15 19:51:20Z Cursor-2 ok -w w9 click \"Agente 2 clicar\"  ->  ok command",
+    "2026-12-15 19:51:20Z Cursor-3 ok -w w10 click \"Agente 3 clicar\"  ->  ok command",
+    "2026-12-15 19:51:20Z Cursor-4 ok -w w11 click \"Agente 4 clicar\"  ->  ok command",
+    "2026-12-15 19:51:20Z Cursor-1 ok -w w12 click \"Agente 1 clicar\"  ->  ok command"
+  ],
+  "events": [
+    {
+      "id": "ev_37e0d0dccd",
+      "ts": "2026-12-15T19:51:19.058Z",
+      "kind": "permission",
+      "action": "desk_requested",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_a77aa84f9a",
+      "measured": true,
+      "data": {
+        "grantId": "dg_ad0fcfcd1e",
+        "windows": [
+          "JLCON Prova 1"
+        ],
+        "reason": "prova de cursores",
+        "by": "desk-proof"
+      }
+    },
+    {
+      "id": "ev_5070b50817",
+      "ts": "2026-12-15T19:51:19.061Z",
+      "kind": "permission",
+      "action": "desk_granted",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_a77aa84f9a",
+      "measured": true,
+      "data": {
+        "grantId": "dg_ad0fcfcd1e",
+        "windows": [
+          "JLCON Prova 1"
+        ],
+        "by": "ui"
+      }
+    },
+    {
+      "id": "ev_38eb600da2",
+      "ts": "2026-12-15T19:51:19.063Z",
+      "kind": "permission",
+      "action": "desk_requested",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_422c152f93",
+      "measured": true,
+      "data": {
+        "grantId": "dg_155b98e271",
+        "windows": [
+          "JLCON Prova 2"
+        ],
+        "reason": "prova de cursores",
+        "by": "desk-proof"
+      }
+    },
+    {
+      "id": "ev_50940557e6",
+      "ts": "2026-12-15T19:51:19.065Z",
+      "kind": "permission",
+      "action": "desk_granted",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_422c152f93",
+      "measured": true,
+      "data": {
+        "grantId": "dg_155b98e271",
+        "windows": [
+          "JLCON Prova 2"
+        ],
+        "by": "ui"
+      }
+    },
+    {
+      "id": "ev_99d43e5b8c",
+      "ts": "2026-12-15T19:51:19.067Z",
+      "kind": "permission",
+      "action": "desk_requested",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_67c45ddf19",
+      "measured": true,
+      "data": {
+        "grantId": "dg_e4a476266c",
+        "windows": [
+          "JLCON Prova 3"
+        ],
+        "reason": "prova de cursores",
+        "by": "desk-proof"
+      }
+    },
+    {
+      "id": "ev_e7b5f96a47",
+      "ts": "2026-12-15T19:51:19.069Z",
+      "kind": "permission",
+      "action": "desk_granted",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_67c45ddf19",
+      "measured": true,
+      "data": {
+        "grantId": "dg_e4a476266c",
+        "windows": [
+          "JLCON Prova 3"
+        ],
+        "by": "ui"
+      }
+    },
+    {
+      "id": "ev_a0d400cf17",
+      "ts": "2026-12-15T19:51:19.071Z",
+      "kind": "permission",
+      "action": "desk_requested",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_db4659cbe0",
+      "measured": true,
+      "data": {
+        "grantId": "dg_28a88ca054",
+        "windows": [
+          "JLCON Prova 4"
+        ],
+        "reason": "prova de cursores",
+        "by": "desk-proof"
+      }
+    },
+    {
+      "id": "ev_6c0834023c",
+      "ts": "2026-12-15T19:51:19.073Z",
+      "kind": "permission",
+      "action": "desk_granted",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_db4659cbe0",
+      "measured": true,
+      "data": {
+        "grantId": "dg_28a88ca054",
+        "windows": [
+          "JLCON Prova 4"
+        ],
+        "by": "ui"
+      }
+    },
+    {
+      "id": "ev_a5bc1732ef",
+      "ts": "2026-12-15T19:51:19.334Z",
+      "missionId": "ms_38bb44f8cc",
+      "sessionId": "ss_cd18b51e71",
+      "agentId": "ag_422c152f93",
+      "taskId": "tk_a211d78b72",
+      "simulated": true,
+      "kind": "session",
+      "action": "started",
+      "measured": true,
+      "data": {
+        "provider": "simulated",
+        "workdir": "C:\\Users\\JGDEV~1\\AppData\\Local\\Temp\\jlcon-deskproof-ijX1cx\\workspaces\\ms_38bb44f8cc\\worktrees\\cursor-2-tk_a211d78b72",
+        "branch": "jlcon/cursor-2-tk_a211d78b72",
+        "simulated": true
+      }
+    },
+    {
+      "id": "ev_576f373b10",
+      "ts": "2026-12-15T19:51:19.344Z",
+      "missionId": "ms_38bb44f8cc",
+      "sessionId": "ss_8294511050",
+      "agentId": "ag_67c45ddf19",
+      "taskId": "tk_39bcfaa87b",
+      "simulated": true,
+      "kind": "session",
+      "action": "started",
+      "measured": true,
+      "data": {
+        "provider": "simulated",
+        "workdir": "C:\\Users\\JGDEV~1\\AppData\\Local\\Temp\\jlcon-deskproof-ijX1cx\\workspaces\\ms_38bb44f8cc\\worktrees\\cursor-3-tk_39bcfaa87b",
+        "branch": "jlcon/cursor-3-tk_39bcfaa87b",
+        "simulated": true
+      }
+    },
+    {
+      "id": "ev_8df52d3b61",
+      "ts": "2026-12-15T19:51:19.351Z",
+      "missionId": "ms_38bb44f8cc",
+      "sessionId": "ss_87e71d5658",
+      "agentId": "ag_db4659cbe0",
+      "taskId": "tk_366c4da1fa",
+      "simulated": true,
+      "kind": "session",
+      "action": "started",
+      "measured": true,
+      "data": {
+        "provider": "simulated",
+        "workdir": "C:\\Users\\JGDEV~1\\AppData\\Local\\Temp\\jlcon-deskproof-ijX1cx\\workspaces\\ms_38bb44f8cc\\worktrees\\cursor-4-tk_366c4da1fa",
+        "branch": "jlcon/cursor-4-tk_366c4da1fa",
+        "simulated": true
+      }
+    },
+    {
+      "id": "ev_eb0b8184e9",
+      "ts": "2026-12-15T19:51:19.365Z",
+      "missionId": "ms_38bb44f8cc",
+      "sessionId": "ss_aedd93ab24",
+      "agentId": "ag_a77aa84f9a",
+      "taskId": "tk_865c7bc76f",
+      "simulated": true,
+      "kind": "session",
+      "action": "started",
+      "measured": true,
+      "data": {
+        "provider": "simulated",
+        "workdir": "C:\\Users\\JGDEV~1\\AppData\\Local\\Temp\\jlcon-deskproof-ijX1cx\\workspaces\\ms_38bb44f8cc\\worktrees\\cursor-1-tk_865c7bc76f",
+        "branch": "jlcon/cursor-1-tk_865c7bc76f",
+        "simulated": true
+      }
+    },
+    {
+      "id": "ev_b4aabffad9",
+      "ts": "2026-12-15T19:51:20.139Z",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_422c152f93",
+      "kind": "desk",
+      "action": "click",
+      "measured": true,
+      "data": {
+        "window": "JLCON Prova 2",
+        "handle": "w9",
+        "target": "Agente 2 clicar",
+        "reply": "ok command\n~ e2 \"Clicado 1x as 16:51:19.907\"",
+        "startedAt": "2026-12-15T19:51:19.412Z",
+        "endedAt": "2026-12-15T19:51:20.139Z",
+        "cursor": "Cursor-2",
+        "color": "#9254de"
+      }
+    },
+    {
+      "id": "ev_b158e900d1",
+      "ts": "2026-12-15T19:51:20.157Z",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_67c45ddf19",
+      "kind": "desk",
+      "action": "click",
+      "measured": true,
+      "data": {
+        "window": "JLCON Prova 3",
+        "handle": "w10",
+        "target": "Agente 3 clicar",
+        "reply": "ok command\n~ e2 \"Clicado 1x as 16:51:19.934\"",
+        "startedAt": "2026-12-15T19:51:19.421Z",
+        "endedAt": "2026-12-15T19:51:20.157Z",
+        "cursor": "Cursor-3",
+        "color": "#36cfc9"
+      }
+    },
+    {
+      "id": "ev_cd2840d151",
+      "ts": "2026-12-15T19:51:20.226Z",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_db4659cbe0",
+      "kind": "desk",
+      "action": "click",
+      "measured": true,
+      "data": {
+        "window": "JLCON Prova 4",
+        "handle": "w11",
+        "target": "Agente 4 clicar",
+        "reply": "ok command\n~ e2 \"Clicado 1x as 16:51:19.943\"",
+        "startedAt": "2026-12-15T19:51:19.430Z",
+        "endedAt": "2026-12-15T19:51:20.226Z",
+        "cursor": "Cursor-4",
+        "color": "#52c41a"
+      }
+    },
+    {
+      "id": "ev_7a76598b32",
+      "ts": "2026-12-15T19:51:20.246Z",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_a77aa84f9a",
+      "kind": "desk",
+      "action": "click",
+      "measured": true,
+      "data": {
+        "window": "JLCON Prova 1",
+        "handle": "w12",
+        "target": "Agente 1 clicar",
+        "reply": "ok command\n~ e2 \"Clicado 1x as 16:51:19.953\"",
+        "startedAt": "2026-12-15T19:51:19.446Z",
+        "endedAt": "2026-12-15T19:51:20.246Z",
+        "cursor": "Cursor-1",
+        "color": "#ff7a45"
+      }
+    },
+    {
+      "id": "ev_949f250b63",
+      "ts": "2026-12-15T19:51:20.413Z",
+      "missionId": "ms_38bb44f8cc",
+      "sessionId": "ss_cd18b51e71",
+      "agentId": "ag_422c152f93",
+      "taskId": "tk_a211d78b72",
+      "simulated": true,
+      "kind": "session",
+      "action": "ended",
+      "measured": true,
+      "data": {
+        "status": "done"
+      }
+    },
+    {
+      "id": "ev_c1ec289617",
+      "ts": "2026-12-15T19:51:20.447Z",
+      "missionId": "ms_38bb44f8cc",
+      "sessionId": "ss_8294511050",
+      "agentId": "ag_67c45ddf19",
+      "taskId": "tk_39bcfaa87b",
+      "simulated": true,
+      "kind": "session",
+      "action": "ended",
+      "measured": true,
+      "data": {
+        "status": "done"
+      }
+    },
+    {
+      "id": "ev_b6aeaf3951",
+      "ts": "2026-12-15T19:51:20.513Z",
+      "missionId": "ms_38bb44f8cc",
+      "sessionId": "ss_87e71d5658",
+      "agentId": "ag_db4659cbe0",
+      "taskId": "tk_366c4da1fa",
+      "simulated": true,
+      "kind": "session",
+      "action": "ended",
+      "measured": true,
+      "data": {
+        "status": "done"
+      }
+    },
+    {
+      "id": "ev_b3db4abf7f",
+      "ts": "2026-12-15T19:51:20.522Z",
+      "missionId": "ms_38bb44f8cc",
+      "sessionId": "ss_aedd93ab24",
+      "agentId": "ag_a77aa84f9a",
+      "taskId": "tk_865c7bc76f",
+      "simulated": true,
+      "kind": "session",
+      "action": "ended",
+      "measured": true,
+      "data": {
+        "status": "done"
+      }
+    },
+    {
+      "id": "ev_b1a0e2aa52",
+      "ts": "2026-12-15T19:51:20.548Z",
+      "missionId": "ms_38bb44f8cc",
+      "agentId": "ag_a77aa84f9a",
+      "kind": "desk",
+      "action": "refused",
+      "measured": true,
+      "data": {
+        "window": "JLCON Prova 2",
+        "target": "Agente 2 clicar",
+        "reason": "sem autorização para esta janela"
+      }
+    }
+  ]
+}

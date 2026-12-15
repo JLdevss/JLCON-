@@ -501,7 +501,13 @@ export class Service {
     const command = bin === 'node' ? process.execPath : bin;
     return new Promise((resolve) =>
       execFile(command, args, { cwd, timeout: 120000, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, (err, stdout, stderr) =>
-        resolve({ command: cmd.join(' '), passed: !err, output: (String(stdout) + String(stderr)).slice(-4000), ranBy: 'jlcon' }),
+        {
+          const output = String(stderr) + String(stdout); // summary (stdout) last so it survives truncation
+          const m = output.match(/(?:ℹ|#) tests (\d+)/);
+          const count = m ? Number(m[1]) : undefined;
+          // 0 tests is not a pass: nothing was verified.
+          resolve({ command: cmd.join(' '), passed: !err && count !== 0, count, output: output.slice(-4000), ranBy: 'jlcon' });
+        },
       ),
     );
   }
@@ -639,7 +645,7 @@ export class Service {
         tasksDone: done.length,
         tasksFailed: tasks.filter((t) => t.status === 'failed').length,
         testsPassed: results.filter((r) => r.tests?.passed).length,
-        testsFailed: results.filter((r) => r.tests && !r.tests.passed).length,
+        testsFailed: results.filter((r) => r.tests && r.tests.count !== 0 && !r.tests.passed).length,
         files: new Set(results.flatMap((r) => r.files.map((f) => f.path))).size,
         linesAdded: results.reduce((n, r) => n + r.linesAdded, 0),
         linesRemoved: results.reduce((n, r) => n + r.linesRemoved, 0),

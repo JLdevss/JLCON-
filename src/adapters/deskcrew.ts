@@ -33,8 +33,8 @@ function run(args: string[], timeoutMs = 30000): Promise<{ code: number; stdout:
   );
 }
 
-export async function listWindows(filter: string): Promise<DeskWindow[]> {
-  const r = await run(['windows', filter]);
+export async function listWindows(filter: string, agentName?: string): Promise<DeskWindow[]> {
+  const r = await run([...(agentName ? ['--agent', agentName] : []), 'windows', filter]);
   return parseWindows(r.stdout);
 }
 
@@ -48,7 +48,7 @@ export interface DeskClickResult {
 
 export async function deskClick(agentName: string, exactTitle: string, target: string): Promise<DeskClickResult> {
   const startedAt = new Date().toISOString();
-  const wins = (await listWindows(exactTitle)).filter((w) => w.title === exactTitle);
+  const wins = (await listWindows(exactTitle, agentName)).filter((w) => w.title === exactTitle);
   if (wins.length !== 1) {
     return { ok: false, reply: `window "${exactTitle}" ${wins.length ? 'is ambiguous' : 'not found'}`, startedAt, endedAt: new Date().toISOString() };
   }

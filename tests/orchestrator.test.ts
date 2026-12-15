@@ -56,13 +56,15 @@ describe('orchestrator with 4 parallel sessions', () => {
     const impl = svc.task(tasks[0].id).result!;
     expect(impl.files.map((f) => f.path).sort()).toEqual(['index.html', 'src/form.js']);
     expect(impl.linesAdded).toBeGreaterThan(10);
+    // No test files in the implementer's copy: 0 tests is NOT reported as a pass.
+    expect(impl.tests).toMatchObject({ count: 0, passed: false });
 
     // Tester's own worktree only has the stub implementation → its tests fail there (measured honestly)…
     expect(svc.task(tasks[2].id).result!.tests!.passed).toBe(false);
     // …and the dependent verification runs on impl + tests merged → passes.
     const verify = svc.task(tasks[4].id);
     expect(verify.result!.tests!.passed).toBe(true);
-    expect(verify.result!.tests!.output).toMatch(/pass 6/);
+    expect(verify.result!.tests!.count).toBe(6);
     expect(verify.startedAt! >= svc.task(tasks[0].id).endedAt!).toBe(true);
 
     const conflicts = await svc.conflicts(op, mission.id);

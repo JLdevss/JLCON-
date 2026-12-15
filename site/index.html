@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JL CON — sua microempresa de IA, no seu computador</title>
+<style>
+  :root { --bg:#0e1014; --panel:#161a21; --line:#2a303b; --text:#e8eaee; --muted:#8b93a1; --accent:#ffb020; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:17px/1.55 'Segoe UI', system-ui, sans-serif; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  header { padding: 28px 0; display:flex; align-items:center; gap:10px; font-weight:800; letter-spacing:.08em; }
+  .mark { background:var(--accent); color:#1a1200; padding:2px 7px; border-radius:4px; }
+  h1 { font-size: clamp(34px, 5vw, 56px); line-height:1.08; margin: 40px 0 16px; letter-spacing:-.01em; }
+  .lead { color: var(--muted); font-size: 20px; max-width: 760px; }
+  img.demo { width:100%; border:1px solid var(--line); border-radius:12px; margin: 36px 0 12px; }
+  .cap { color:var(--muted); font-size:14px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(240px,1fr)); gap:18px; margin: 48px 0; }
+  .grid div { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px; }
+  .grid h3 { margin:0 0 6px; font-size:16px; }
+  .grid p { margin:0; color:var(--muted); font-size:15px; }
+  table { width:100%; border-collapse: collapse; margin: 12px 0 60px; }
+  th, td { text-align:left; padding:10px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; }
+  .na { color: var(--muted); }
+  footer { color:var(--muted); font-size:14px; padding: 30px 0 60px; border-top:1px solid var(--line); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header><span class="mark">JL</span>CON</header>
+  <h1>Monte uma equipe de IAs.<br>Veja quem fez o quê.</h1>
+  <p class="lead">A JL CON roda no seu computador com as suas próprias contas (Codex CLI, Claude Code e outras).
+    Você dá uma missão, os agentes trabalham em paralelo, cada um na sua cópia do projeto, e você revisa
+    diff, testes e conflitos antes de aplicar qualquer coisa. Grátis, sem venda de agentes.</p>
+
+  <img class="demo" src="demo.png" alt="Tela da JL CON: andar com quatro agentes, tabela de atividade ao vivo e tabela de entregas">
+  <p class="cap">Captura real do app, v0.1, numa missão de exemplo executada pelo <b>roteiro de teste (sem IA)</b> —
+    as contas de IA desta máquina estavam bloqueadas no dia do teste.</p>
+
+  <div class="grid">
+    <div><h3>Agentes com rosto</h3><p>Nome, cargo, história, avatar e cor editáveis — separados do histórico real de tarefas.</p></div>
+    <div><h3>Andares e duas tabelas</h3><p>Atividade ao vivo (status, tempo ativo e em espera) e entregas (testes, arquivos, linhas, artefatos).</p></div>
+    <div><h3>Mão dupla</h3><p>Outras IAs operam a JL CON por MCP ou pela CLI <code>jlcon</code>, sob as mesmas permissões.</p></div>
+    <div><h3>Desktop sob controle</h3><p>Controle do PC começa negado; você autoriza por missão e por janela, e revoga quando quiser.</p></div>
+  </div>
+
+  <h2>Downloads</h2>
+  <table>
+    <tr><th>Plataforma</th><th>Estado</th></tr>
+    <tr><td>Windows</td><td class="na">Ainda sem instalador. Roda a partir do código (<code>npm run app</code>).</td></tr>
+    <tr><td>macOS</td><td class="na">Não testado. Sem instalador.</td></tr>
+    <tr><td>Ubuntu (X11 / Wayland)</td><td class="na">Não testado. Sem instalador.</td></tr>
+  </table>
+  <footer>JL CON é um produto da JL. Você usa as suas próprias contas e chaves; os custos dos provedores que conectar são seus.</footer>
+</div>
+</body>
+</html>

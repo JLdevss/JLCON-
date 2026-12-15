@@ -1,0 +1,117 @@
+# JL CON
+
+Microempresa de IA no seu computador: você monta uma equipe de agentes com as **suas** ferramentas
+(Codex CLI, Claude Code…), dá uma missão e acompanha, por andar, quem está fazendo o quê, em paralelo,
+com entregas verificáveis (diff Git, testes rodados pela própria JL CON, eventos).
+Download grátis, sem venda de agentes, sem cobrança. Projeto novo, separado dos sistemas da JL Devs.
+
+> Estado: **v0.1 — primeira entrega**, testada só no Windows 11. Veja a [matriz](#matriz-o-que-é-real-o-que-é-simulado-o-que-falta).
+
+## Como rodar
+
+Requisitos: Node 22+ (testado com 26.13), Git.
+
+```powershell
+npm install
+npm test          # build + 18 testes automatizados
+npm run app       # abre o app (Electron)
+```
+
+CLI e MCP (com o app aberto, ou com `node dist/jlcon.mjs daemon` em outro terminal):
+
+```powershell
+node dist/jlcon.mjs status        # integrações: instalada / autenticada / compatível / indisponível / erro
+node dist/jlcon.mjs agents
+node dist/jlcon.mjs agent create --name Lia --role Pesquisa --provider codex-cli --color "#00bcd4"
+node dist/jlcon.mjs metrics --mission <id>
+```
+
+Conectar uma IA externa ao app por MCP (stdio), por exemplo no Claude Code ou no Codex:
+
+```powershell
+claude mcp add jlcon -- node "<pasta>\dist\mcp.mjs"
+codex mcp add jlcon -- node "<pasta>\dist\mcp.mjs"
+```
+
+Ferramentas MCP: `list_teams`, `list_agents`, `get_agent`, `agent_history`, `create_agent`, `edit_agent`,
+`list_missions`, `create_mission`, `assign_task`, `start_mission`, `pause_mission`, `cancel_mission`,
+`get_progress`, `get_metrics`, `get_events`, `read_delivery`, `request_desktop_access`, `desktop_click`.
+
+Prova dos cursores (Windows, Deskcrew já instalado por você):
+
+```powershell
+$env:JLCON_DESKCREW_PATH = "C:\caminho\deskcrew.exe"   # se não estiver no PATH
+node scripts/desk-proof.mjs --agents 4
+```
+
+## Arquitetura
+
+```
+Electron main (janela + token de dono, só em memória)
+   │  IPC (renderer isolado: contextIsolation, sandbox, CSP, sem Node)
+   ▼
+daemon (processo separado, 127.0.0.1, tokens por papel) ── executa sessões
+   ├─ adaptadores CLI: codex exec --json · claude -p --output-format stream-json · roteiro de teste
+   ├─ adaptador desktop: Deskcrew (janela resolvida e conferida antes de cada clique)
+   ├─ Git: repositório descartável por missão + worktree/branch por sessão
+   └─ eventos normalizados (missão, sessão, agente, ação, resultado, artefato) → ~/.jlcon/events.jsonl
+        ▲                         ▲
+   jlcon CLI               MCP stdio (dist/mcp.mjs)  ← Codex, Claude Code, outros clientes MCP
+```
+
+- **Um único conjunto de ações** (`src/daemon/rpc.ts`) atende UI, CLI e MCP, com a mesma checagem de permissões.
+- **Papéis**: `owner` (só a interface; único que aprova controle do desktop), `operator` (CLI/MCP: gerencia agentes,
+  missões, tarefas, *pede* desktop), `agent` (token por sessão, preso a agente+missão: lê a missão, abre subtarefas
+  dentro dos limites, clica só em janelas autorizadas). Nenhum agente amplia as próprias permissões.
+- **Binários conhecidos, argumentos separados**: nada passa por shell; o prompt vai por stdin. No Windows, shims `.cmd`
+  do npm são resolvidos para o `.js` do pacote e rodados com `node`.
+- **Nunca no projeto original**: cada missão nasce num repositório Git descartável em `~/.jlcon/workspaces/`.
+  Cada sessão tem sua worktree. Tarefas com dependência começam da junção das entregas das dependências.
+  "Aplicar" só faz merge na `main` do repositório descartável, depois de você ver diff, testes e conflitos previstos
+  (`git merge-tree`, sem alterar nada).
+- **Fila e limites**: sessões em paralelo por missão (configurável na tela), teto global, máximo de tarefas e
+  profundidade de delegação. O que passa do limite espera na fila.
+- **Métricas só do que é medido**: tempo ativo/espera dos eventos; arquivos e linhas do diff Git; testes rodados
+  pela JL CON (0 testes **não** conta como "passou"); uso de tokens só quando o provedor informa.
+  Raciocínio privado (blocos `reasoning`/`thinking`) nunca é exibido.
+- **Segredos**: tokens e padrões de chave são removidos de eventos/logs. Conexão por chave de API ainda não existe
+  (próxima etapa, com cofre do sistema).
+
+## Matriz: o que é real, o que é simulado, o que falta
+
+Testado em 15/12/2026, Windows 11 Pro 10.0.26300, Node 26.13.1, Electron 45.7.
+
+| Item | Situação | Evidência |
+|---|---|---|
+| Executor de sessões em paralelo (processos reais, worktrees, diff, testes) | **Funcionou de verdade** | `tests/orchestrator.test.ts`: 4 sessões simultâneas + 1 dependente, 5 PIDs distintos |
+| Fila e limite configurável de sessões | **Funcionou** | teste com limite 2: nunca mais de 2, resto na fila |
+| Pausar / cancelar (mata árvore de processos, revoga desktop) | **Funcionou** | teste de cancelamento |
+| Mão dupla: cliente MCP cria/edita subagente → CLI acha → tarefa → painel | **Funcionou no nível de protocolo** | `tests/two-way.test.ts` (cliente MCP do SDK oficial, não uma IA) |
+| Mesma ação via IA externa real (Codex/Claude chamando o MCP) | **Não testado** | bloqueado pelas contas (abaixo) |
+| Interface (andares, cartões, 2 tabelas, tarefas, diff, perfis editáveis) | **Funcionou** | `site/demo.png`, `site/demo-running.png` (capturas do app real) |
+| Deskcrew: 4 cursores, 4 sessões, 4 janelas descartáveis | **Funcionou de verdade no Windows** | `docs/proofs/*/REPORT.md`: estado final das janelas + eventos + log do Deskcrew batem |
+| Deskcrew: recusa de janela não autorizada | **Funcionou** | mesmo relatório |
+| Deskcrew: as sessões eram IA? | **Não — roteiro de teste** | processos reais com roteiro fixo, marcados "SIMULADO · sem IA" |
+| Deskcrew: cor do avatar = cor do cursor | **Não implementado** | o Deskcrew escolhe a cor pelo nome do agente; não achei opção documentada para fixar cor |
+| Overlay visual dos cursores na tela | **Não verificado** | só cliques/eventos/log foram conferidos |
+| Codex CLI 0.171 (adaptador `codex exec --json`) | **Bloqueado** | instalado e logado, mas a conta responde "Your workspace is out of credits" |
+| Claude Code 2.1.330 (adaptador `claude -p stream-json`) | **Bloqueado** | só existe a cópia do app desktop; CLI não autenticada (`claude auth status` → loggedIn false) |
+| Hermes Agent 0.23.5 | Detectado, **sem adaptador**; não configurado (`hermes setup`) | |
+| Gemini CLI 0.72 | Detectado, **sem adaptador**; o cliente responde "no longer supported" | |
+| Grok Build | **Não instalado** | |
+| APIs (OpenAI, Anthropic, Gemini, DeepSeek, xAI) + cofre | **Não implementado** | |
+| macOS / Ubuntu (X11 e Wayland separados) | **Não testado** | código de processos tem ramo POSIX, sem validação |
+| Instaladores | **Não existem** | o site não publica downloads |
+
+### Para destravar o teste com IA de verdade (você faz, não o app)
+
+- Codex: adicionar créditos ao workspace (ou trocar de conta) — depois `jlcon status` deve mostrar `compatible`.
+- Claude Code: instalar a CLI e rodar `claude auth login` (ou definir `JLCON_CLAUDE_PATH` para uma CLI logada).
+- Depois: no app, "Missão de exemplo" → provedor Codex ou Claude → Iniciar.
+
+## Próximos passos
+
+1. Rodar a missão de exemplo com 4 sessões reais de IA assim que uma conta estiver liberada; repetir a prova do
+   Deskcrew com agentes de IA chamando `desktop_click` pelo MCP.
+2. Adaptadores Hermes e Grok Build (a partir da `--help` da versão instalada), conexões por API com cofre do sistema.
+3. Validar macOS e Ubuntu (X11 e Wayland separadamente); instaladores assinados só depois de testados.

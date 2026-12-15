@@ -77,7 +77,7 @@ export interface TaskResult {
   files: FileStat[];
   linesAdded: number;
   linesRemoved: number;
-  tests?: { command: string; passed: boolean; output: string; ranBy: 'jlcon' };
+  tests?: { command: string; passed: boolean; count?: number; output: string; ranBy: 'jlcon' };
   artifacts: { kind: string; path: string }[];
   usage?: Record<string, number>; // only what the provider reports
   branch?: string;

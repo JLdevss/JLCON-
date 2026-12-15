@@ -10,14 +10,18 @@ export interface Resolved {
   via: string;
 }
 
-function onPath(name: string): string | undefined {
-  const exts = process.platform === 'win32' ? (process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';').map((e) => e.toLowerCase()) : [''];
-  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
-    if (!dir) continue;
-    for (const ext of ['', ...exts]) {
+export function onPath(name: string): string | undefined {
+  // On Windows only real executable extensions count: an extensionless file next to an npm shim is a
+  // POSIX shell script that cannot run here. .exe is preferred over .cmd.
+  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : [''];
+  for (const ext of exts) {
+    for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+      if (!dir) continue;
       const p = path.join(dir, name + ext);
       try {
-        if (fs.statSync(p).isFile()) return p;
+        // lstat: WindowsApps "app execution aliases" (e.g. hermes.exe) are reparse points stat() cannot follow
+        const st = fs.lstatSync(p);
+        if (st.isFile() || st.isSymbolicLink() || (process.platform === 'win32' && dir.toLowerCase().includes('windowsapps'))) return p;
       } catch {
         /* next */
       }

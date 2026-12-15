@@ -46,6 +46,25 @@ app.whenReady().then(async () => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   await win.loadFile(path.join(__dirname, 'index.html'));
+
+  // Dev-only verification hook: JLCON_SHOTS="dir" captures the window every JLCON_SHOT_MS (default 3000)
+  // JLCON_SHOT_COUNT times; JLCON_DEMO_PROVIDER creates + starts the sample mission first.
+  if (process.env.JLCON_SHOTS) {
+    const fs = await import('node:fs');
+    const dir = process.env.JLCON_SHOTS;
+    fs.mkdirSync(dir, { recursive: true });
+    if (process.env.JLCON_DEMO_PROVIDER) {
+      const r = (await rpc('createSampleMission', { provider: process.env.JLCON_DEMO_PROVIDER })) as { mission: { id: string } };
+      await rpc('startMission', { id: r.mission.id });
+    }
+    const n = Number(process.env.JLCON_SHOT_COUNT ?? 3);
+    for (let i = 0; i < n; i++) {
+      await new Promise((r) => setTimeout(r, Number(process.env.JLCON_SHOT_MS ?? 3000)));
+      const img = await win.webContents.capturePage();
+      fs.writeFileSync(path.join(dir, `shot-${i}.png`), img.toPNG());
+    }
+    win.close();
+  }
 });
 
 app.on('window-all-closed', () => {
