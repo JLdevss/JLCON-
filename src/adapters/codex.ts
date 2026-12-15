@@ -1,0 +1,86 @@
+import type { Adapter, AdapterEvent, RunContext, RunOutcome } from './types.js';
+import { runJsonl } from './process.js';
+import { locateCodex } from './locate.js';
+
+/**
+ * Codex CLI adapter — `codex exec --json` (verified against codex-cli 0.171.0 `exec --help`).
+ * Uses the user's own Codex login. Runs inside the agent's worktree with the workspace-write sandbox.
+ * `--ignore-user-config` keeps the user's personal MCP servers/config out of the session (auth still applies).
+ */
+export function mapCodexEvent(o: Record<string, unknown>): AdapterEvent | { thread: string } | { usage: Record<string, number> } | { failed: string } | null {
+  const type = o.type as string;
+  if (type === 'thread.started') return { thread: String(o.thread_id) };
+  if (type === 'turn.completed') return { usage: (o.usage as Record<string, number>) ?? {} };
+  if (type === 'turn.failed') return { failed: String((o.error as { message?: string })?.message ?? 'turn failed') };
+  if (type === 'error') return { kind: 'action', action: 'error', data: { message: o.message } };
+  if (type === 'item.started' || type === 'item.completed' || type === 'item.updated') {
+    const item = (o.item ?? {}) as Record<string, unknown>;
+    const it = item.type as string;
+    const phase = type.split('.')[1];
+    switch (it) {
+      case 'reasoning':
+        return null; // private reasoning is never shown
+      case 'agent_message':
+        return phase === 'completed' ? { kind: 'action', action: 'message', data: { text: item.text } } : null;
+      case 'command_execution':
+        return { kind: 'action', action: 'command', data: { command: item.command, status: item.status, exitCode: item.exit_code, phase } };
+      case 'file_change':
+        return phase === 'completed' ? { kind: 'artifact', action: 'file_change', data: { changes: item.changes } } : null;
+      case 'mcp_tool_call':
+        return { kind: 'action', action: 'tool', data: { server: item.server, tool: item.tool, status: item.status, phase } };
+      case 'web_search':
+        return { kind: 'action', action: 'web_search', data: { query: item.query, phase } };
+      case 'todo_list':
+        return { kind: 'action', action: 'plan', data: { items: item.items } };
+      case 'error':
+        return { kind: 'action', action: 'warning', data: { message: item.message } };
+      default:
+        return { kind: 'action', action: it || 'item', data: { phase } };
+    }
+  }
+  return null;
+}
+
+const toml = (s: string) => JSON.stringify(s); // JSON strings are valid TOML basic strings
+
+export const codexAdapter: Adapter = {
+  id: 'codex-cli',
+  simulated: false,
+  async run(ctx: RunContext): Promise<RunOutcome> {
+    const bin = locateCodex();
+    if (!bin) return { exitCode: null, summary: '', error: 'Codex CLI not found' };
+    const args = [...bin.prefixArgs, 'exec', '--json', '--ignore-user-config', '-s', 'workspace-write', '-C', ctx.workdir];
+    if (ctx.agent.model) args.push('-m', ctx.agent.model);
+    if (ctx.jlconMcp) {
+      args.push('-c', `mcp_servers.jlcon.command=${toml(ctx.jlconMcp.command)}`);
+      args.push('-c', `mcp_servers.jlcon.args=[${ctx.jlconMcp.args.map(toml).join(',')}]`);
+      const env = Object.entries(ctx.jlconMcp.env).map(([k, v]) => `${k}=${toml(v)}`).join(',');
+      args.push('-c', `mcp_servers.jlcon.env={${env}}`);
+    }
+    args.push('-'); // prompt from stdin: no quoting issues, nothing user-controlled in argv
+    let thread: string | undefined;
+    let summary = '';
+    let failed: string | undefined;
+    let usage: Record<string, number> | undefined;
+    const res = await runJsonl(
+      { command: bin.command, args, cwd: ctx.workdir, stdin: ctx.prompt },
+      ctx.signal,
+      (o) => {
+        const m = mapCodexEvent(o);
+        if (!m) return;
+        if ('thread' in m) thread = m.thread;
+        else if ('usage' in m) usage = m.usage;
+        else if ('failed' in m) failed = m.failed;
+        else {
+          if (m.action === 'message') summary = String(m.data.text ?? '');
+          ctx.onEvent(m);
+        }
+      },
+      (line, stream) => {
+        if (stream === 'stderr' && /ERROR|error:/i.test(line)) ctx.onEvent({ kind: 'action', action: 'stderr', data: { line: line.slice(0, 400) } });
+      },
+      (pid) => ctx.onEvent({ kind: 'session', action: 'process', data: { pid, binary: bin.path } }),
+    );
+    return { exitCode: res.exitCode, summary, providerSessionId: thread, usage, error: failed, pid: res.pid };
+  },
+};

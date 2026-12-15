@@ -1,0 +1,119 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { FileStat } from '../core/types.js';
+
+/** Run git with separate args (no shell). */
+export function git(cwd: string, args: string[], allowFail = false): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      if (err && !allowFail) reject(new Error(`git ${args.join(' ')} failed: ${stderr || err.message}`));
+      else resolve(stdout);
+    });
+  });
+}
+
+const IDENT = ['-c', 'user.name=JL CON', '-c', 'user.email=jlcon@localhost', '-c', 'commit.gpgsign=false'];
+
+/** Create a disposable repo seeded with files. Never points at the user's original project. */
+export async function createDisposableRepo(dir: string, seed: Record<string, string>): Promise<void> {
+  fs.mkdirSync(dir, { recursive: true });
+  await git(dir, ['init', '-q', '-b', 'main']);
+  for (const [rel, content] of Object.entries(seed)) {
+    const p = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, content);
+  }
+  await git(dir, ['add', '-A']);
+  await git(dir, [...IDENT, 'commit', '-q', '-m', 'JL CON: seed disposable mission repo']);
+}
+
+export async function headOf(dir: string): Promise<string> {
+  return (await git(dir, ["rev-parse", "HEAD"])).trim();
+}
+
+export async function addWorktree(repo: string, worktreeDir: string, branch: string): Promise<void> {
+  if (fs.existsSync(worktreeDir)) return;
+  await git(repo, ['worktree', 'add', '-q', '-b', branch, worktreeDir, 'main']);
+}
+
+export function parseNumstat(out: string): FileStat[] {
+  return out
+    .trim()
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [a, r, ...p] = line.split('\t');
+      return { path: p.join('\t'), added: a === '-' ? 0 : Number(a), removed: r === '-' ? 0 : Number(r) };
+    });
+}
+
+/** Diff of the worktree vs main, including untracked files (intent-to-add). */
+export async function worktreeDiff(worktree: string): Promise<{ files: FileStat[]; patch: string }> {
+  await git(worktree, ['add', '-A', '-N'], true);
+  const numstat = await git(worktree, ['diff', '--numstat', 'main'], true);
+  const patch = await git(worktree, ['diff', 'main'], true);
+  return { files: parseNumstat(numstat), patch };
+}
+
+/** Commit everything the agent produced on its own branch (inside the disposable repo). */
+export async function commitWorktree(worktree: string, message: string): Promise<string | undefined> {
+  await git(worktree, ['add', '-A']);
+  const status = await git(worktree, ['status', '--porcelain']);
+  if (!status.trim()) return undefined;
+  await git(worktree, [...IDENT, 'commit', '-q', '-m', message]);
+  return (await git(worktree, ['rev-parse', 'HEAD'])).trim();
+}
+
+export async function branchDiff(repo: string, branch: string, base?: string): Promise<{ files: FileStat[]; patch: string }> {
+  const range = base ? `${base}..${branch}` : `main...${branch}`;
+  const numstat = await git(repo, ['diff', '--numstat', range], true);
+  const patch = await git(repo, ['diff', range], true);
+  return { files: parseNumstat(numstat), patch };
+}
+
+/**
+ * Predict conflicts between agent branches without touching any worktree:
+ * merges each branch in order into a virtual tree with `git merge-tree --write-tree`.
+ */
+export async function predictConflicts(repo: string, branches: string[]): Promise<{ branch: string; conflicts: string[] }[]> {
+  const out: { branch: string; conflicts: string[] }[] = [];
+  let base = 'main';
+  for (const b of branches) {
+    const res = await new Promise<{ code: number; stdout: string }>((resolve) => {
+      execFile('git', ['merge-tree', '--write-tree', '--name-only', '--no-messages', base, b], { cwd: repo, windowsHide: true }, (err, stdout) =>
+        resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, stdout }),
+      );
+    });
+    const lines = res.stdout.trim().split('\n');
+    const tree = lines[0];
+    const conflicts = res.code === 1 ? lines.slice(1).filter(Boolean) : [];
+    out.push({ branch: b, conflicts });
+    if (res.code === 0 && tree) {
+      // chain: next branch is merged on top of this virtual result
+      const commit = await git(repo, [...IDENT, 'commit-tree', tree, '-p', base, '-p', b, '-m', 'jlcon virtual merge']);
+      base = commit.trim();
+    }
+  }
+  return out;
+}
+
+/** Apply = merge an agent branch into main of the DISPOSABLE repo. Only on explicit user action. */
+export async function applyBranch(repo: string, branch: string): Promise<void> {
+  await git(repo, [...IDENT, 'merge', '--no-ff', '-q', '-m', `JL CON: apply ${branch}`, branch]);
+}
+
+/** Base a dependent task's worktree on its dependencies' results (merged in order). */
+export async function mergeInto(worktree: string, branches: string[]): Promise<{ merged: string[]; conflict?: string }> {
+  const merged: string[] = [];
+  for (const b of branches) {
+    try {
+      await git(worktree, [...IDENT, 'merge', '--no-edit', '-q', b]);
+      merged.push(b);
+    } catch (e) {
+      await git(worktree, ['merge', '--abort'], true);
+      return { merged, conflict: `${b}: ${(e as Error).message.slice(0, 300)}` };
+    }
+  }
+  return { merged };
+}

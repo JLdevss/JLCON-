@@ -1,0 +1,178 @@
+// Normalized domain model for JL CON.
+// Every adapter (CLI, API, desktop control) reports JlEvents with the same shape.
+
+export type ProviderId =
+  | 'codex-cli'
+  | 'claude-code'
+  | 'hermes'
+  | 'gemini-cli'
+  | 'grok-build'
+  | 'api-openai'
+  | 'api-anthropic'
+  | 'api-gemini'
+  | 'api-deepseek'
+  | 'api-xai'
+  | 'simulated';
+
+/** Tools an agent may be granted. Desktop control is never implied by any other tool. */
+export type AgentTool =
+  | 'fs.write' // write inside its own worktree
+  | 'shell' // run commands inside its sandbox (provider-enforced)
+  | 'jlcon.delegate' // open subtasks inside its mission (scoped token)
+  | 'jlcon.read' // read mission progress
+  | 'desk.request'; // ask the human for desktop control (never grants itself)
+
+export const ALL_AGENT_TOOLS: AgentTool[] = ['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request'];
+
+export interface AgentProfile {
+  id: string;
+  name: string;
+  role: string; // cargo
+  description: string; // o que faz
+  story: string; // história (ficção editável, separada da atividade medida)
+  avatar: string; // emoji or 1-2 letters
+  color: string; // #rrggbb — also the Deskcrew cursor identity colour
+  provider: ProviderId;
+  model?: string;
+  tools: AgentTool[];
+  floor: string; // equipe / andar
+  createdBy: string; // 'ui' | 'cli:<who>' | 'mcp:<client>' | 'agent:<id>'
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MissionStatus = 'draft' | 'running' | 'paused' | 'cancelled' | 'done' | 'failed';
+
+export interface MissionLimits {
+  maxParallelSessions: number; // configurable; tasks beyond this wait in the queue
+  maxTasks: number; // usage ceiling incl. subtasks
+  maxDelegationDepth: number;
+}
+
+export interface Mission {
+  id: string;
+  title: string;
+  goal: string;
+  floor: string;
+  status: MissionStatus;
+  repoPath: string; // disposable git repo owned by JL CON — never the user's original project
+  limits: MissionLimits;
+  testCommand?: string[]; // known binary + separate args, run by JL CON to verify each worktree
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type TaskStatus = 'queued' | 'blocked' | 'running' | 'paused' | 'done' | 'failed' | 'cancelled';
+
+export interface FileStat {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+export interface TaskResult {
+  summary: string;
+  exitCode: number | null;
+  files: FileStat[];
+  linesAdded: number;
+  linesRemoved: number;
+  tests?: { command: string; passed: boolean; output: string; ranBy: 'jlcon' };
+  artifacts: { kind: string; path: string }[];
+  usage?: Record<string, number>; // only what the provider reports
+  branch?: string;
+  commit?: string;
+  base?: string; // commit the agent started from (after merging dependencies)
+}
+
+export interface Task {
+  id: string;
+  missionId: string;
+  agentId: string;
+  title: string;
+  prompt: string;
+  dependsOn: string[];
+  parentTaskId?: string;
+  depth: number;
+  status: TaskStatus;
+  sessionId?: string;
+  createdBy: string;
+  createdAt: string;
+  startedAt?: string;
+  endedAt?: string;
+  result?: TaskResult;
+  error?: string;
+  /** Only for the scripted (non-AI) test provider: deterministic steps it executes. */
+  script?: ScriptStep[];
+}
+
+export type ScriptStep =
+  | { write: { path: string; content: string } }
+  | { message: string }
+  | { sleep: number }
+  | { run: { command: string; args: string[] } }
+  | { desk: { window: string; target: string } };
+
+export interface Session {
+  id: string;
+  taskId: string;
+  missionId: string;
+  agentId: string;
+  provider: ProviderId;
+  simulated: boolean;
+  workdir: string;
+  branch: string;
+  pid?: number;
+  providerSessionId?: string;
+  status: 'starting' | 'running' | 'ended';
+  startedAt: string;
+  endedAt?: string;
+}
+
+export type EventKind = 'mission' | 'session' | 'agent' | 'action' | 'result' | 'artifact' | 'permission' | 'queue' | 'desk';
+
+export interface JlEvent {
+  id: string;
+  ts: string;
+  kind: EventKind;
+  action: string; // e.g. 'command', 'file_change', 'message', 'click', 'started'
+  missionId?: string;
+  sessionId?: string;
+  agentId?: string;
+  taskId?: string;
+  /** true = came from the provider / git / filesystem; false = synthetic (e.g. simulated adapter) */
+  measured: boolean;
+  simulated?: boolean;
+  data: Record<string, unknown>;
+}
+
+export interface DeskGrant {
+  id: string;
+  missionId: string;
+  agentId: string;
+  windows: string[]; // exact window titles authorised
+  status: 'pending' | 'granted' | 'denied' | 'revoked';
+  reason: string;
+  requestedBy: string;
+  createdAt: string;
+  decidedAt?: string;
+}
+
+export interface State {
+  version: 1;
+  agents: AgentProfile[];
+  missions: Mission[];
+  tasks: Task[];
+  sessions: Session[];
+  grants: DeskGrant[];
+  settings: { maxGlobalSessions: number };
+}
+
+export type Role = 'owner' | 'operator' | 'agent';
+
+export interface Principal {
+  role: Role;
+  name: string; // client label for the audit trail
+  agentId?: string; // for role=agent
+  missionId?: string; // for role=agent
+}

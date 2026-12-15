@@ -1,0 +1,45 @@
+import type { AgentProfile, JlEvent, ProviderId, Task } from '../core/types.js';
+
+export type AdapterEvent = Pick<JlEvent, 'kind' | 'action' | 'data'> & { measured?: boolean };
+
+export interface RunContext {
+  task: Task;
+  agent: AgentProfile;
+  workdir: string;
+  prompt: string;
+  /** MCP server that exposes JL CON to this session with a token scoped to (agent, mission). */
+  jlconMcp?: { command: string; args: string[]; env: Record<string, string> };
+  onEvent: (e: AdapterEvent) => void;
+  signal: AbortSignal;
+}
+
+export interface RunOutcome {
+  exitCode: number | null;
+  summary: string;
+  providerSessionId?: string;
+  usage?: Record<string, number>;
+  error?: string;
+  pid?: number;
+}
+
+export type IntegrationState = 'installed' | 'authenticated' | 'compatible' | 'unavailable' | 'error';
+
+export interface IntegrationStatus {
+  provider: ProviderId | 'deskcrew';
+  label: string;
+  kind: 'cli' | 'api' | 'desktop' | 'test';
+  state: IntegrationState;
+  installed: boolean;
+  authenticated: boolean | 'unknown';
+  compatible: boolean | 'unknown';
+  version?: string;
+  path?: string;
+  detail: string;
+  adapterImplemented: boolean;
+}
+
+export interface Adapter {
+  id: ProviderId;
+  simulated: boolean;
+  run(ctx: RunContext): Promise<RunOutcome>;
+}
