@@ -41,7 +41,7 @@ function redactDeep<T>(v: T): T {
 }
 
 export function emptyState(): State {
-  return { version: 1, agents: [], missions: [], tasks: [], sessions: [], grants: [], settings: { maxGlobalSessions: 8 } };
+  return { version: 1, chat: [], proposals: [], reports: [], agents: [], missions: [], tasks: [], sessions: [], grants: [], settings: { maxGlobalSessions: 8 } };
 }
 
 /** Local history: state.json (atomic writes) + events.jsonl (append-only). */

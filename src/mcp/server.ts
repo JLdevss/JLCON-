@@ -24,6 +24,16 @@ function tool<S extends z.ZodRawShape>(name: string, description: string, shape:
 const providers = z.enum(['codex-cli', 'claude-code', 'hermes', 'gemini-cli', 'grok-build', 'simulated']);
 const tools = z.array(z.enum(['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request']));
 
+tool(
+  'send_to_manager',
+  'Envia uma missão em linguagem natural ao Gerente Geral. Ele planeja tarefas com dependências, atribui cada uma ao agente certo e inicia. executor: quem executa (codex-cli, claude-code ou simulated = roteiro sem IA).',
+  { text: z.string(), executor: providers.optional(), planner: z.enum(['auto', 'codex-cli', 'claude-code', 'simulated']).optional() },
+  'managerSend',
+);
+tool('manager_chat', 'Lê o chat com o Gerente Geral (planos, alertas de agente travado, relatórios).', { missionId: z.string().optional() }, 'managerChat');
+tool('list_proposals', 'Propostas de reatribuição do Gerente Geral.', { missionId: z.string().optional() }, 'proposals');
+tool('decide_proposal', 'Aceita ou recusa uma proposta de reatribuição (nunca amplia permissões).', { id: z.string(), decision: z.enum(['accepted', 'rejected']) }, 'decideProposal');
+tool('get_report', 'Relatório final da missão: entregas verificadas e decisões pendentes.', { missionId: z.string() }, 'getReport');
 tool('whoami', 'Mostra qual identidade/papel esta conexão tem na JL CON.', {}, 'whoami');
 tool('list_teams', 'Lista equipes (andares) com seus agentes e missões.', {}, 'listTeams');
 tool('list_agents', 'Lista subagentes (personagens) com cargo, provedor, ferramentas e cor.', { floor: z.string().optional() }, 'listAgents');

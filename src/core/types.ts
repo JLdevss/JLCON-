@@ -58,6 +58,7 @@ export interface Mission {
   repoPath: string; // disposable git repo owned by JL CON — never the user's original project
   limits: MissionLimits;
   testCommand?: string[]; // known binary + separate args, run by JL CON to verify each worktree
+  plan?: MissionPlan;
   createdBy: string;
   createdAt: string;
   updatedAt: string;
@@ -104,6 +105,10 @@ export interface Task {
   error?: string;
   /** Only for the scripted (non-AI) test provider: deterministic steps it executes. */
   script?: ScriptStep[];
+  /** Set by the Gerente Geral: the role and the tools this task needs, and why this agent got it. */
+  role?: string;
+  requiredTools?: AgentTool[];
+  rationale?: string;
 }
 
 export type ScriptStep =
@@ -158,8 +163,65 @@ export interface DeskGrant {
   decidedAt?: string;
 }
 
+export interface ChatMessage {
+  id: string;
+  ts: string;
+  from: 'owner' | 'manager';
+  author: string;
+  text: string;
+  missionId?: string;
+}
+
+export interface MissionPlan {
+  request: string;
+  planner: ProviderId;
+  simulated: boolean; // true = rule-based planner, no AI
+  note: string;
+  executor: ProviderId;
+}
+
+export interface Proposal {
+  id: string;
+  missionId: string;
+  taskId: string;
+  fromAgentId: string;
+  toAgentId?: string; // undefined = no agent has the required permissions
+  reason: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: string;
+  decidedAt?: string;
+  decidedBy?: string;
+}
+
+export interface ReportTask {
+  taskId: string;
+  title: string;
+  agent: string;
+  role?: string;
+  status: TaskStatus;
+  error?: string;
+  agentSummary?: string;
+  verified: { files: number; linesAdded: number; linesRemoved: number; commit?: string; tests?: { count?: number; passed: boolean } } | null;
+  applied: boolean;
+}
+
+export interface MissionReport {
+  missionId: string;
+  createdAt: string;
+  request: string;
+  outcome: MissionStatus;
+  plannerSimulated: boolean;
+  executionSimulated: boolean;
+  tasks: ReportTask[];
+  conflicts: { branch: string; conflicts: string[] }[];
+  pendingDecisions: string[];
+}
+
 export interface State {
   version: 1;
+  chat: ChatMessage[];
+  proposals: Proposal[];
+  reports: MissionReport[];
   agents: AgentProfile[];
   missions: Mission[];
   tasks: Task[];

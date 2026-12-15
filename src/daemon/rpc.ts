@@ -1,4 +1,5 @@
 import type { Service } from '../core/service.js';
+import type { Manager } from '../core/manager.js';
 import type { Principal } from '../core/types.js';
 import { assertCan } from '../core/permissions.js';
 import { detectIntegrations } from '../adapters/detect.js';
@@ -10,8 +11,18 @@ import { createSampleMission } from '../core/sample.js';
  */
 type Params = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-export function makeRpc(svc: Service) {
+export function makeRpc(svc: Service, mgr?: Manager) {
+  const needMgr = () => {
+    if (!mgr) throw new Error('Gerente Geral não está ativo');
+    return mgr;
+  };
   const methods: Record<string, (p: Principal, a: Params) => unknown> = {
+    // Gerente Geral: one chat in, plan + assignments + proposals + report out
+    managerSend: (p, a) => needMgr().handle(p, { text: a.text, executor: a.executor, planner: a.planner, maxParallel: a.maxParallel, autoStart: a.autoStart }),
+    managerChat: (p, a) => needMgr().chat(p, a.missionId),
+    proposals: (p, a) => needMgr().proposals(p, a.missionId),
+    decideProposal: (p, a) => needMgr().decide(p, a.id, a.decision),
+    getReport: (p, a) => needMgr().getReport(p, a.missionId),
     whoami: (p) => ({ role: p.role, name: p.name, agentId: p.agentId, missionId: p.missionId }),
     integrations: (p) => (assertCan(p, 'read'), detectIntegrations()),
     listTeams: (p) => svc.listTeams(p),

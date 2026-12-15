@@ -53,7 +53,10 @@ app.whenReady().then(async () => {
     const fs = await import('node:fs');
     const dir = process.env.JLCON_SHOTS;
     fs.mkdirSync(dir, { recursive: true });
-    if (process.env.JLCON_DEMO_PROVIDER) {
+    if (process.env.JLCON_DEMO_MESSAGE) {
+      // one natural-language message to the Gerente Geral, exactly what the chat box sends
+      await rpc('managerSend', { text: process.env.JLCON_DEMO_MESSAGE, executor: process.env.JLCON_DEMO_PROVIDER ?? 'simulated', planner: process.env.JLCON_DEMO_PLANNER ?? 'auto' });
+    } else if (process.env.JLCON_DEMO_PROVIDER) {
       const r = (await rpc('createSampleMission', { provider: process.env.JLCON_DEMO_PROVIDER })) as { mission: { id: string } };
       await rpc('startMission', { id: r.mission.id });
     }

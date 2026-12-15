@@ -90,6 +90,10 @@ export class Service {
     return this.store.state;
   }
 
+  adapterFor(provider: ProviderId): Adapter | undefined {
+    return this.cfg.adapters[provider];
+  }
+
   // ───────────────────────── agents ─────────────────────────
 
   agent(id: string): AgentProfile {
@@ -259,7 +263,7 @@ export class Service {
 
   assignTask(
     p: Principal,
-    input: { missionId: string; agentId: string; title: string; prompt: string; dependsOn?: string[]; parentTaskId?: string; script?: ScriptStep[] },
+    input: { missionId: string; agentId: string; title: string; prompt: string; dependsOn?: string[]; parentTaskId?: string; script?: ScriptStep[]; role?: string; requiredTools?: AgentTool[]; rationale?: string },
   ): Task {
     const isDelegation = p.role === 'agent' || !!input.parentTaskId;
     assertCan(p, isDelegation ? 'task.delegate' : 'task.assign', { missionId: input.missionId });
@@ -292,6 +296,9 @@ export class Service {
       createdBy: p.role === 'agent' ? `agent:${p.agentId}` : p.name,
       createdAt: now(),
       script: input.script,
+      role: input.role,
+      requiredTools: input.requiredTools,
+      rationale: input.rationale,
     };
     this.state.tasks.push(t);
     this.store.save();
@@ -306,9 +313,28 @@ export class Service {
     if (!['queued', 'blocked', 'paused', 'failed'].includes(t.status)) throw new BadRequest(`cannot reassign a ${t.status} task`);
     const from = t.agentId;
     t.agentId = this.agent(agentId).id;
-    if (t.status === 'failed') t.status = 'queued';
+    if (t.status === 'failed' || t.status === 'paused') {
+      t.status = 'queued';
+      t.error = undefined;
+      t.result = undefined;
+    }
+    const m = this.mission(t.missionId);
+    if (m.status === 'failed' || m.status === 'done') m.status = 'running'; // work resumes after the decision
     this.store.save();
     this.store.emit({ kind: 'queue', action: 'reassigned', missionId: t.missionId, taskId, agentId: t.agentId, measured: true, data: { from, to: t.agentId } });
+    return t;
+  }
+
+  /** Stop a running session but keep the task (status 'paused') so it can be reassigned. */
+  async interruptTask(p: Principal, taskId: string): Promise<Task> {
+    assertCan(p, 'task.assign');
+    const t = this.task(taskId);
+    const r = this.running.get(taskId);
+    if (r) {
+      r.reason = 'paused';
+      r.abort.abort();
+      for (let i = 0; i < 100 && this.running.has(taskId); i++) await new Promise((res) => setTimeout(res, 100));
+    }
     return t;
   }
 
@@ -337,10 +363,15 @@ export class Service {
         for (const t of tasks.filter((t) => t.status === 'queued' || t.status === 'blocked')) {
           const deps = t.dependsOn.map((d) => this.task(d));
           if (deps.some((d) => ['failed', 'cancelled'].includes(d.status))) {
-            t.status = 'cancelled';
-            t.error = 'dependência falhou ou foi cancelada';
+            // Not cancelled: it waits for a decision (e.g. the manager's reassignment proposal).
+            if (t.status !== 'blocked' || !t.error) {
+              t.status = 'blocked';
+              t.error = 'aguardando decisão: uma dependência falhou ou foi cancelada';
+              this.store.emit({ kind: 'queue', action: 'blocked_by_failure', missionId: m.id, taskId: t.id, agentId: t.agentId, measured: true, data: {} });
+            }
             continue;
           }
+          if (t.error?.startsWith('aguardando decisão')) t.error = undefined;
           const ready = deps.every((d) => d.status === 'done');
           const next = ready ? 'queued' : 'blocked';
           if (t.status !== next) {
@@ -360,8 +391,11 @@ export class Service {
           void pr.finally(() => this.sessionPromises.delete(pr));
         }
         const all = this.state.tasks.filter((t) => t.missionId === m.id);
-        if (all.length && all.every((t) => ['done', 'failed', 'cancelled'].includes(t.status))) {
-          m.status = all.some((t) => t.status === 'failed') ? 'failed' : 'done';
+        // Settled = nothing can move without a human decision.
+        const terminal = (t: Task) => ['done', 'failed', 'cancelled'].includes(t.status);
+        const stuck = (t: Task) => t.status === 'blocked' && !!t.error?.startsWith('aguardando decisão');
+        if (all.length && all.every((t) => terminal(t) || stuck(t))) {
+          m.status = all.every((t) => t.status === 'done') ? 'done' : 'failed';
           m.updatedAt = now();
           this.store.emit({ kind: 'mission', action: m.status, missionId: m.id, measured: true, data: {} });
         }
@@ -439,7 +473,9 @@ export class Service {
       // Measure what actually changed (git), regardless of what the provider claims.
       const commit = await commitWorktree(workdir, `${agent.name}: ${t.title}`);
       const diff = await branchDiff(m.repoPath, branch, baseCommit);
-      const tests = m.testCommand && !reason ? await this.runTests(workdir, m.testCommand) : undefined;
+      // Only verify sessions that finished cleanly: a failed/interrupted session has nothing to verify.
+      const sessionOk = !reason && !outcome.error && outcome.exitCode === 0;
+      const tests = m.testCommand && sessionOk ? await this.runTests(workdir, m.testCommand) : undefined;
       const result: TaskResult = {
         summary: outcome.summary,
         exitCode: outcome.exitCode,

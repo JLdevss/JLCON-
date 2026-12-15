@@ -53,11 +53,52 @@ $('#btn-start').addEventListener('click', () => currentMission && act(() => rpc(
 $('#btn-pause').addEventListener('click', () => currentMission && act(() => rpc('pauseMission', { id: currentMission })));
 $('#btn-cancel').addEventListener('click', () => currentMission && confirm('Cancelar a missão? Sessões são encerradas e controles de desktop revogados.') && act(() => rpc('cancelMission', { id: currentMission })));
 $('#max-par').addEventListener('change', (e) => currentMission && act(() => rpc('updateLimits', { id: currentMission, limits: { maxParallelSessions: Number((e.target as HTMLInputElement).value) } })));
-$('#btn-sample').addEventListener('click', async () => {
-  const provider = $<HTMLSelectElement>('#sample-provider').value;
-  const r = await act(() => rpc<{ mission: Mission }>('createSampleMission', { provider }));
-  if (r) ((currentMission = r.mission.id), await refresh());
+// ───────── Gerente Geral (single chat) ─────────
+let chatCount = -1;
+let chatMission = '';
+$('#ask').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = $<HTMLTextAreaElement>('#ask-text').value.trim();
+  if (!text) return;
+  const btn = $<HTMLButtonElement>('#ask-send');
+  btn.disabled = true;
+  btn.textContent = 'Planejando…';
+  const r = await act(() => rpc<{ mission: Mission }>('managerSend', { text, executor: $<HTMLSelectElement>('#ask-executor').value, planner: $<HTMLSelectElement>('#ask-planner').value }));
+  btn.disabled = false;
+  btn.textContent = 'Enviar ao gerente';
+  if (r) {
+    $<HTMLTextAreaElement>('#ask-text').value = '';
+    currentMission = r.mission.id;
+    await refresh();
+  }
 });
+$('#ask-text').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $<HTMLFormElement>('#ask').requestSubmit();
+});
+
+async function renderManager() {
+  const chat = await rpc<{ id: string; from: string; author: string; text: string; ts: string }[]>('managerChat', { missionId: currentMission || undefined });
+  if (chat.length !== chatCount || chatMission !== currentMission) {
+    chatCount = chat.length;
+    chatMission = currentMission;
+    const box = $('#chat');
+    box.innerHTML = chat.length
+      ? chat.map((m) => `<div class="msg ${m.from} ${/SIMULAD|SEM IA|sem IA/.test(m.text) ? 'sim' : ''}"><div class="who">${esc(m.author)} · ${m.ts.slice(11, 16)}</div>${esc(m.text)}</div>`).join('')
+      : '<p class="note">Nenhuma conversa ainda. Escreva a missão abaixo.</p>';
+    box.scrollTop = box.scrollHeight;
+  }
+  const props = (await rpc<{ id: string; taskId: string; fromAgentId: string; toAgentId?: string; reason: string; status: string }[]>('proposals', { missionId: currentMission || undefined })).filter((p) => p.status === 'pending');
+  const name = (id?: string) => agents.find((a) => a.id === id)?.name ?? '—';
+  const task = (id: string) => progress.flatMap((p) => p.tasks).find((t) => t.id === id);
+  $('#proposals').innerHTML = props
+    .map(
+      (p) => `<div class="prop">⚠ <b>${esc(name(p.fromAgentId))}</b> travou em “${esc(task(p.taskId)?.title)}” (${esc(p.reason)}). ${
+        p.toAgentId ? `Passar para <b>${esc(name(p.toAgentId))}</b> — mesmas permissões, nada ampliado.` : 'Nenhum substituto com as mesmas permissões.'
+      }<span class="acts">${p.toAgentId ? `<button class="primary small" data-prop="${p.id}" data-d="accepted">Aceitar</button>` : ''}<button class="small" data-prop="${p.id}" data-d="rejected">Recusar</button></span></div>`,
+    )
+    .join('');
+  $('#proposals').querySelectorAll<HTMLButtonElement>('[data-prop]').forEach((b) => b.addEventListener('click', () => act(() => rpc('decideProposal', { id: b.dataset.prop, decision: b.dataset.d }))));
+}
 $('#btn-new-agent').addEventListener('click', () => openAgent());
 
 // ───────── render ─────────
@@ -97,10 +138,37 @@ function cell(v: number | undefined, unit = '') {
   return v === undefined ? '<td class="na">não medido</td>' : `<td class="num">${v}${unit}</td>`;
 }
 
+/** "Who got what": one row per task of the current mission, with the manager's reason and what blocks it. */
+function missionSection(m: Mission | undefined, tasks: Task[]): string {
+  if (!m || !tasks.length) return '';
+  const title = (id: string) => tasks.find((t) => t.id === id)?.title ?? id;
+  const rows = tasks
+    .map((t) => {
+      const a = agents.find((x) => x.id === t.agentId);
+      const waiting = t.dependsOn.filter((d) => tasks.find((x) => x.id === d)?.status !== 'done');
+      const blocked = t.status === 'blocked' ? `<div class="blocked">esperando: ${waiting.map((d) => esc(title(d))).join('; ') || '—'}</div>` : '';
+      const tr = t.result?.tests;
+      const tests = !tr ? '<span class="na">—</span>' : tr.count === 0 ? '<span class="na">nenhum teste nesta cópia</span>' : tr.passed ? `<span class="plus">passou (${tr.count ?? '?'})</span>` : `<span class="minus">falhou${tr.count ? ` (${tr.count})` : ''}</span>`;
+      const result = t.result ? `${t.result.files.length} arq. <span class="plus">+${t.result.linesAdded}</span> <span class="minus">−${t.result.linesRemoved}</span>` : '<span class="na">—</span>';
+      return `<tr><td>${esc(t.title)}${t.depth ? ` <span class="note">subtarefa nível ${t.depth}</span>` : ''}${blocked}</td>
+        <td><b data-fg="${esc(a?.color)}">${esc(a?.name)}</b><div class="why">${esc(t.rationale ?? 'atribuída manualmente')}</div></td>
+        <td>${esc(t.status)}${t.error && t.status !== 'blocked' ? ` <span class="minus" title="${esc(t.error)}">⚠ ${esc(t.error.slice(0, 60))}</span>` : ''}</td>
+        <td>${result}</td><td>${tests}</td>
+        <td>${t.result ? `<button class="small" data-diff="${t.id}">Diff</button>` : ''} ${t.status === 'done' && t.result?.commit ? `<button class="small" data-apply="${t.id}">Aplicar na cópia</button>` : ''}</td></tr>`;
+    })
+    .join('');
+  const planTag = m.plan ? (m.plan.simulated ? '<span class="plan-tag">PLANO SIMULADO · sem IA</span>' : `<span class="badge">plano: ${esc(m.plan.planner)}</span>`) : '';
+  return `<section class="floor"><div class="floor-head"><h2>Quem ficou com o quê — ${esc(m.title)}${planTag}</h2><span class="meta">${tasks.filter((t) => t.status === 'done').length}/${tasks.length} entregues · ${tasks.filter((t) => t.status === 'blocked').length} bloqueadas</span></div>
+    <div class="tasks"><table><tr><th>Tarefa</th><th>Responsável e motivo</th><th>Status</th><th>Resultado (diff)</th><th>Testes (rodados pela JL CON)</th><th></th></tr>${rows}</table>
+    ${tasks.some((t) => t.status === 'done') ? '<button class="small" id="btn-conflicts">Checar conflitos entre entregas</button>' : ''}</div></section>`;
+}
+
 function renderFloors() {
   const pr = progress.find((p) => p.mission.id === currentMission);
   const tasks = pr?.tasks ?? [];
-  const floors = [...new Set([...(pr ? [pr.mission.floor] : []), ...agents.map((a) => a.floor)])];
+  // floors of agents working on this mission first
+  const busy = new Set(tasks.map((t) => agents.find((a) => a.id === t.agentId)?.floor));
+  const floors = [...new Set(agents.map((a) => a.floor))].sort((a, b) => Number(busy.has(b)) - Number(busy.has(a)));
   $('#floors').innerHTML = floors
     .map((floor) => {
       const crew = agents.filter((a) => a.floor === floor);
@@ -132,17 +200,6 @@ function renderFloors() {
             ${cell(hasRuns ? m.artifacts : undefined)}<td class="num">${m.deskActions}</td></tr>`;
         })
         .join('');
-      const floorTasks = tasks.filter((t) => crew.some((a) => a.id === t.agentId));
-      const taskRows = floorTasks
-        .map((t) => {
-          const a = agents.find((x) => x.id === t.agentId);
-          const deps = t.dependsOn.length ? `<span class="note">depende de ${t.dependsOn.length}</span>` : '';
-          const tr = t.result?.tests;
-          const tests = !tr ? '<span class="na">—</span>' : tr.count === 0 ? '<span class="na">nenhum teste nesta cópia</span>' : tr.passed ? `<span class="plus">passou (${tr.count ?? '?'})</span>` : `<span class="minus">falhou${tr.count ? ` (${tr.count})` : ''}</span>`;
-          return `<tr><td>${esc(t.title)} ${deps}${t.depth ? ` <span class="note">subtarefa nível ${t.depth}</span>` : ''}</td><td><b data-fg="${esc(a?.color)}">${esc(a?.name)}</b></td><td>${esc(t.status)}${t.error ? ` <span class="minus" title="${esc(t.error)}">⚠ ${esc(t.error.slice(0, 60))}</span>` : ''}</td><td>${tests}</td>
-            <td>${t.result ? `<button class="small" data-diff="${t.id}">Diff (${t.result.files.length})</button>` : ''} ${t.status === 'done' && t.result?.commit ? `<button class="small" data-apply="${t.id}">Aplicar na cópia</button>` : ''}</td></tr>`;
-        })
-        .join('');
       return `<section class="floor">
         <div class="floor-head"><h2>${esc(floor)}</h2><span class="meta">${crew.length} agentes · ${running} trabalhando agora</span></div>
         <div class="crew">${cards || '<span class="note">sem agentes</span>'}</div>
@@ -151,10 +208,10 @@ function renderFloors() {
           <div><h3>Entregas (Git, testes e eventos verificados)</h3><table><tr><th>Agente</th><th>Tarefas</th><th>Testes</th><th>Arquivos</th><th>Linhas</th><th>Artefatos</th><th>Cliques reais</th></tr>${deliv}</table>
           <p class="note">Linhas vêm do diff — volume não é nota de qualidade. "—" = ainda não medido.</p></div>
         </div>
-        ${floorTasks.length ? `<div class="tasks"><h3>Tarefas da missão</h3><table><tr><th>Tarefa</th><th>Agente</th><th>Status</th><th>Testes (rodados pela JL CON)</th><th></th></tr>${taskRows}</table>${floorTasks.some((t) => t.status === 'done') ? '<button class="small" id="btn-conflicts">Checar conflitos entre entregas</button>' : ''}</div>` : ''}
       </section>`;
     })
     .join('');
+  $('#floors').insertAdjacentHTML('afterbegin', missionSection(pr?.mission, tasks));
   paint();
   document.querySelectorAll<HTMLElement>('.card').forEach((c) => c.addEventListener('click', () => openAgent(c.dataset.agent)));
   document.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => b.addEventListener('click', () => showDiff(b.dataset.diff!)));
@@ -266,6 +323,7 @@ async function refresh() {
   renderMissionBar();
   renderGrants();
   if (!$<HTMLDialogElement>('#drawer').open && !$<HTMLDialogElement>('#diff').open) renderFloors();
+  await renderManager();
   await renderEvents();
 }
 

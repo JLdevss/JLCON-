@@ -13,9 +13,34 @@ Requisitos: Node 22+ (testado com 26.13), Git.
 
 ```powershell
 npm install
-npm test          # build + 18 testes automatizados
+npm test          # build + 22 testes automatizados
 npm run app       # abre o app (Electron)
 ```
+
+### Gerente Geral — a porta de entrada
+
+No topo do app há um único chat. Você escreve a missão em linguagem natural; o Gerente Geral:
+
+1. **planeja** — pede o plano ao provedor escolhido (sua conta). Se não houver provedor ou ele falhar, usa o
+   **planejador simulado** (regras fixas, sem IA) e diz isso no chat, no plano e no relatório;
+2. **atribui** cada tarefa ao agente cujo cargo cobre o papel e que **já tem** as ferramentas necessárias
+   (cria um agente só com as ferramentas do papel se faltar alguém) e mostra o motivo de cada atribuição;
+3. **acompanha**: quem ficou com o quê, o que está bloqueado e esperando o quê, o resultado (diff/testes) de cada um;
+4. **propõe reatribuição** quando um agente falha ou fica sem atividade (`JLCON_STALL_MS`, padrão 10 min) — só para
+   um colega do mesmo papel que já tenha as mesmas permissões; nunca altera ferramentas de ninguém;
+5. **devolve um relatório** com entregas verificadas (Git + testes rodados pela JL CON) e decisões pendentes.
+
+Ele reaproveita o orquestrador (`createMission`, `assignTask`, `reassignTask`): não há um segundo executor.
+
+```powershell
+node dist/jlcon.mjs ask "Quero um formulário de contato local com validação, testes, revisão e documentação" --executor codex-cli
+node dist/jlcon.mjs chat
+node dist/jlcon.mjs proposals
+node dist/jlcon.mjs proposal accept <id>
+node dist/jlcon.mjs report <missionId>
+```
+
+No MCP: `send_to_manager`, `manager_chat`, `list_proposals`, `decide_proposal`, `get_report`.
 
 CLI e MCP (com o app aberto, ou com `node dist/jlcon.mjs daemon` em outro terminal):
 
@@ -83,6 +108,10 @@ Testado em 15/12/2026, Windows 11 Pro 10.0.26300, Node 26.13.1, Electron 45.7.
 
 | Item | Situação | Evidência |
 |---|---|---|
+| Gerente Geral: 1 mensagem → plano → 5 tarefas com dependências → atribuição por papel → relatório | **Funcionou** (planejador simulado + roteiro de teste) | `tests/manager.test.ts`; capturas `site/manager-plan.png`, `site/manager-report.png` |
+| Gerente: agente falha → proposta para colega com as mesmas permissões (ignora quem não tem) → aceita → missão conclui | **Funcionou** | teste "failing agent…": ferramentas de todos idênticas antes/depois |
+| Gerente: agente sem atividade → detectado, interrompido e reatribuído | **Funcionou** | teste "goes silent…" |
+| Gerente com planejador de IA real (Codex/Claude) | **Não testado com sucesso** | rodado de verdade com Codex: recusado ("out of credits"); o gerente avisou e caiu no planejador simulado, rotulado |
 | Executor de sessões em paralelo (processos reais, worktrees, diff, testes) | **Funcionou de verdade** | `tests/orchestrator.test.ts`: 4 sessões simultâneas + 1 dependente, 5 PIDs distintos |
 | Fila e limite configurável de sessões | **Funcionou** | teste com limite 2: nunca mais de 2, resto na fila |
 | Pausar / cancelar (mata árvore de processos, revoga desktop) | **Funcionou** | teste de cancelamento |

@@ -4,6 +4,11 @@ import { call, resolveConn } from '../client/client.js';
 const HELP = `jlcon — controla a JL CON pela linha de comando
 
   jlcon daemon [--port N]                       inicia o executor sem interface
+  jlcon ask "<missão em linguagem natural>" [--executor codex-cli|claude-code|simulated] [--planner auto|codex-cli|claude-code|simulated]
+  jlcon chat [--mission M]                      conversa com o Gerente Geral
+  jlcon proposals [--mission M]
+  jlcon proposal accept|reject <id>
+  jlcon report <missionId>
   jlcon status                                  integrações: instalada/autenticada/compatível/indisponível/erro
   jlcon whoami
   jlcon teams
@@ -83,6 +88,25 @@ export async function main(argv = process.argv.slice(2)) {
   const out = (v: unknown, pretty?: () => void) => (json || !pretty ? console.log(JSON.stringify(v, null, 2)) : pretty());
 
   switch (cmd) {
+    case 'ask': {
+      const r = await call<{ mission: { id: string } }>(conn, 'managerSend', { text: pos.slice(1).join(' '), executor: str(f.executor), planner: str(f.planner) });
+      const chat = await call<{ from: string; text: string }[]>(conn, 'managerChat', { missionId: r.mission.id });
+      return out(r, () => console.log(`missão ${r.mission.id}
+
+${chat.filter((m) => m.from === 'manager').at(-1)?.text ?? ''}`));
+    }
+    case 'chat': {
+      const chat = await call<{ ts: string; author: string; text: string }[]>(conn, 'managerChat', { missionId: str(f.mission) });
+      return out(chat, () => chat.forEach((m) => console.log(`[${m.ts.slice(11, 19)}] ${m.author}:
+${m.text}
+`)));
+    }
+    case 'proposals':
+      return out(await call(conn, 'proposals', { missionId: str(f.mission) }));
+    case 'proposal':
+      return out(await call(conn, 'decideProposal', { id: arg, decision: sub === 'accept' ? 'accepted' : 'rejected' }));
+    case 'report':
+      return out(await call(conn, 'getReport', { missionId: sub }));
     case 'status': {
       const s = await call<Record<string, unknown>[]>(conn, 'integrations');
       return out(s, () => table(s, ['label', 'state', 'version', 'detail']));

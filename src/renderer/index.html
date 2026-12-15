@@ -28,16 +28,32 @@
 
   <main>
     <section id="tab-building" class="tab on">
-      <div class="newbar">
-        <span>Missão de exemplo — formulário local com 4 agentes em paralelo + 1 verificação dependente:</span>
-        <select id="sample-provider">
-          <option value="codex-cli">Codex CLI (sua conta)</option>
-          <option value="claude-code">Claude Code (sua conta)</option>
-          <option value="simulated">Roteiro de teste — NÃO é IA</option>
-        </select>
-        <button id="btn-sample">Criar missão</button>
-        <button id="btn-new-agent">+ Subagente</button>
-      </div>
+      <section class="manager">
+        <div class="manager-head">
+          <div class="gg">GG</div>
+          <div><b>Gerente Geral</b><div class="note">Descreva a missão. Ele divide em tarefas, define dependências, escolhe quem faz cada uma e te devolve um relatório.</div></div>
+          <button id="btn-new-agent" class="small">+ Subagente</button>
+        </div>
+        <div id="chat"></div>
+        <div id="proposals"></div>
+        <form id="ask">
+          <textarea id="ask-text" rows="2" placeholder="Ex.: Quero um formulário de contato local com validação, testes, revisão e documentação. Nada pode ir para a rede."></textarea>
+          <div class="ask-opts">
+            <label>Executar com
+              <select id="ask-executor">
+                <option value="codex-cli">Codex CLI (sua conta)</option>
+                <option value="claude-code">Claude Code (sua conta)</option>
+                <option value="simulated">Roteiro de teste — NÃO é IA</option>
+              </select></label>
+            <label>Planejar com
+              <select id="ask-planner">
+                <option value="auto">o mesmo provedor (se falhar: regras simuladas)</option>
+                <option value="simulated">regras simuladas — NÃO é IA</option>
+              </select></label>
+            <button class="primary" id="ask-send">Enviar ao gerente</button>
+          </div>
+        </form>
+      </section>
       <div id="floors"></div>
     </section>
     <section id="tab-integrations" class="tab"><div id="integrations"></div></section>

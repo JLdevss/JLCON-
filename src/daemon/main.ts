@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { Store, jlconHome } from '../core/store.js';
 import { Service } from '../core/service.js';
 import { makeRpc } from './rpc.js';
+import { Manager } from '../core/manager.js';
 import { codexAdapter } from '../adapters/codex.js';
 import { claudeAdapter } from '../adapters/claude.js';
 import { scriptedAdapter } from '../adapters/scripted.js';
@@ -26,7 +27,8 @@ export async function startDaemon(opts: { home?: string; port?: number; ownerTok
     adapters: { 'codex-cli': codexAdapter, 'claude-code': claudeAdapter, simulated: scriptedAdapter },
     desk: locateDeskcrew() ? { click: deskClick } : undefined,
   });
-  const rpc = makeRpc(svc);
+  const manager = new Manager(svc);
+  const rpc = makeRpc(svc, manager);
   const owner = svc.tokens.issue({ role: 'owner', name: 'ui' });
   const operator = svc.tokens.issue({ role: 'operator', name: 'local-operator' });
 
@@ -64,6 +66,7 @@ export async function startDaemon(opts: { home?: string; port?: number; ownerTok
   const url = `http://127.0.0.1:${port}`;
   svc.configure({ url, mcp: { command: process.execPath, args: [path.join(here, 'mcp.mjs')] } });
   svc.start();
+  manager.start();
 
   // Discovery file for the CLI / MCP (operator role). Owner token is NOT written here.
   const info = path.join(home, 'daemon.json');
@@ -71,6 +74,7 @@ export async function startDaemon(opts: { home?: string; port?: number; ownerTok
   if (opts.ownerTokenFile) fs.writeFileSync(opts.ownerTokenFile, owner, { mode: 0o600 });
 
   const close = async () => {
+    await manager.stop();
     await svc.shutdown();
     server.close();
     try {
@@ -80,7 +84,7 @@ export async function startDaemon(opts: { home?: string; port?: number; ownerTok
       /* ignore */
     }
   };
-  return { url, port, ownerToken: owner, operatorToken: operator, svc, close };
+  return { url, port, ownerToken: owner, operatorToken: operator, svc, manager, close };
 }
 
 function readBody(req: http.IncomingMessage): Promise<string> {
