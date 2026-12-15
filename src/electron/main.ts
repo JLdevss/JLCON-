@@ -6,6 +6,9 @@ import path from 'node:path';
 
 let daemon: ChildProcess | undefined;
 let conn: { url: string; token: string } | undefined;
+// `npm run tour`: automated UI tour on a throwaway JL CON home (never the owner's real data).
+const tourDir = process.env.JLCON_TOUR ?? (process.argv.includes('--tour') ? path.resolve('docs/proofs/sede-3d') : undefined);
+if (tourDir && !process.env.JLCON_HOME) process.env.JLCON_HOME = require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'jlcon-tour-'));
 
 function startDaemon(): Promise<{ url: string; token: string }> {
   return new Promise((resolve, reject) => {
@@ -37,8 +40,9 @@ app.whenReady().then(async () => {
   conn = await startDaemon();
   ipcMain.handle('rpc', (_e, method: string, params: unknown) => rpc(method, params));
   const win = new BrowserWindow({
-    width: 1440,
-    height: 920,
+    width: tourDir ? 1600 : 1440,
+    height: tourDir ? 960 : 920,
+    ...(tourDir ? { x: 40, y: 20, alwaysOnTop: true } : {}),
     backgroundColor: '#0e1014',
     title: 'JL CON',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
@@ -46,6 +50,12 @@ app.whenReady().then(async () => {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   await win.loadFile(path.join(__dirname, 'index.html'));
+  if (tourDir) {
+    const { runTour } = await import('./tour.js');
+    await runTour(win, rpc, tourDir).catch((e) => console.error('[tour] erro', e));
+    win.close();
+    return;
+  }
 
   // Dev-only verification hook: JLCON_SHOTS="dir" captures the window every JLCON_SHOT_MS (default 3000)
   // JLCON_SHOT_COUNT times; JLCON_DEMO_PROVIDER creates + starts the sample mission first.

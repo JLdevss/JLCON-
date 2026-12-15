@@ -9,6 +9,8 @@
     "test": "vitest run",
     "app": "npm run build && electron .",
     "daemon": "node dist/daemon.mjs",
+    "web": "npm run build && node dist/web.mjs",
+    "tour": "npm run build && electron . --tour",
     "jlcon": "node dist/jlcon.mjs",
     "pretest": "npm run build"
   },
@@ -23,6 +25,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0",
     "zod": "^4.6.7"
   },
   "allowScripts": {

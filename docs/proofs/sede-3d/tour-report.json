@@ -1,0 +1,95 @@
+{
+  "ok": true,
+  "when": "2026-12-15T22:12:09.037Z",
+  "steps": [
+    {
+      "step": "visão geral com gerente e 4 agentes",
+      "ok": true,
+      "detail": {
+        "view": {
+          "mode": "overview"
+        },
+        "team": [
+          "Ana@1",
+          "Téo@2",
+          "Rui@2",
+          "Dora@2"
+        ]
+      }
+    },
+    {
+      "step": "zoom no andar Engenharia (tecla 2)",
+      "ok": true,
+      "detail": {
+        "mode": "floor",
+        "floor": 1
+      }
+    },
+    {
+      "step": "clique no personagem → câmera na mesa + painel lateral",
+      "ok": true,
+      "detail": {
+        "view": {
+          "mode": "agent",
+          "id": "ag_3e3ddd21fa",
+          "floor": 1
+        },
+        "click": {
+          "x": 133,
+          "y": 426
+        },
+        "panel": "Ana\nImplementação · andar Engenharia\nVer mesa\nFechar\nlivre\nSIMULAÇÃO · roteiro de teste, sem IA\nTarefa atual: nenhuma em andamento\nDESKCREW — AÇÕES REAIS NO DES"
+      }
+    },
+    {
+      "step": "missão ao gerente → tarefas distribuídas",
+      "ok": true,
+      "detail": {
+        "tasks": 5,
+        "responsaveis": 4
+      }
+    },
+    {
+      "step": "personagens mudaram de estado pelos eventos",
+      "ok": true,
+      "detail": {
+        "Ana": [
+          "idle",
+          "working",
+          "done"
+        ],
+        "Téo": [
+          "idle",
+          "working",
+          "waiting",
+          "done"
+        ],
+        "Rui": [
+          "idle",
+          "reviewing",
+          "done"
+        ],
+        "Dora": [
+          "idle",
+          "working",
+          "done"
+        ]
+      }
+    },
+    {
+      "step": "câmera acompanhou quem pegou tarefa",
+      "ok": true,
+      "detail": [
+        "agente:Ana",
+        "agente:Téo"
+      ]
+    },
+    {
+      "step": "voltar à visão geral (tecla 0)",
+      "ok": true,
+      "detail": {
+        "mode": "overview"
+      }
+    }
+  ]
+}

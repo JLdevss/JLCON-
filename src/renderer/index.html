@@ -31,13 +31,25 @@
      <div class="workspace">
       <div class="office-wrap">
         <div class="office-legend">
-          <span><i class="lg-work"></i>trabalhando</span><span><i class="lg-wait"></i>esperando</span><span><i class="lg-stuck"></i>travado</span><span><i class="lg-done"></i>entregue</span><span><i class="lg-idle"></i>livre</span>
-          <span class="note">· estado vem dos eventos reais · clique num personagem</span>
+          <nav class="floor-nav" aria-label="Câmera da sede">
+            <button data-view="overview" class="on" title="Tecla 0 ou Esc">Visão geral</button>
+            <button data-view="0" title="Tecla 1">1 · Direção</button>
+            <button data-view="1" title="Tecla 2">2 · Engenharia</button>
+            <button data-view="2" title="Tecla 3">3 · Operações/QA</button>
+          </nav>
+          <label class="follow" title="Tecla F"><input type="checkbox" id="follow"> acompanhar quem pegou cada tarefa</label>
+          <button id="btn-mode" class="small" title="Alterna entre a sede 3D e a planta 2D leve">Planta 2D</button>
         </div>
-        <div id="office"></div>
+        <div id="hq" class="hq">
+          <div class="hq-legend"><span><i class="lg-wait"></i>aguardando</span><span><i class="lg-work"></i>trabalhando</span><span><i class="lg-review"></i>revisando</span><span><i class="lg-stuck"></i>bloqueado</span><span><i class="lg-done"></i>concluído</span><span><i class="lg-idle"></i>livre</span></div>
+          <div class="hq-hint">arrastar: girar · botão direito ou Shift: mover · roda/pinça: zoom · 1–3 andares · 0/Esc visão geral · ←/→ próximo agente</div>
+          <div id="hq-sim" class="hq-sim"></div>
+        </div>
+        <div id="office" class="hidden"></div>
       </div>
       <aside class="side">
-       <div class="side-tabs"><button data-side="manager" class="on">Gerente</button><button data-side="tasks">Quem faz o quê</button><button data-side="tables">Tabelas</button></div>
+       <div class="side-tabs"><button data-side="manager" class="on">Gerente</button><button data-side="agent">Agente</button><button data-side="tasks">Quem faz o quê</button><button data-side="tables">Métricas</button></div>
+       <div class="side-pane" id="side-agent"><p class="note">Clique num personagem na sede para ver a tarefa atual, o histórico, as entregas e a personalização.</p></div>
        <div class="side-pane on" id="side-manager">
       <section class="manager">
         <div class="manager-head">
@@ -75,7 +87,6 @@
     <section id="tab-events" class="tab"><div id="events"></div></section>
   </main>
 
-  <dialog id="drawer"><form method="dialog" id="drawer-body"></form></dialog>
   <dialog id="diff"><div id="diff-body"></div><form method="dialog"><button>Fechar</button></form></dialog>
   <div id="toast"></div>
   <script src="renderer.js"></script>

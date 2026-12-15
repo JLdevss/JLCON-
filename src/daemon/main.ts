@@ -3,6 +3,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { Store, jlconHome } from '../core/store.js';
 import { Service } from '../core/service.js';
 import { makeRpc } from './rpc.js';
@@ -20,7 +21,10 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-export async function startDaemon(opts: { home?: string; port?: number; ownerTokenFile?: string } = {}) {
+const UI_FILES: Record<string, string> = { '': 'text/html; charset=utf-8', 'index.html': 'text/html; charset=utf-8', 'renderer.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8' };
+const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+
+export async function startDaemon(opts: { home?: string; port?: number; ownerTokenFile?: string; web?: { dir: string } } = {}) {
   const home = opts.home ?? jlconHome();
   const store = new Store(home);
   const svc = new Service(store, {
@@ -32,12 +36,67 @@ export async function startDaemon(opts: { home?: string; port?: number; ownerTok
   const owner = svc.tokens.issue({ role: 'owner', name: 'ui' });
   const operator = svc.tokens.issue({ role: 'operator', name: 'local-operator' });
 
+  // Web mode: a single-use pairing code (5 min) is exchanged for an HttpOnly, SameSite=Strict session cookie
+  // that maps to an owner token held only in this process. RPC from the page must also come from this exact
+  // origin and Host and carry x-jlcon-client: web-ui (a custom header, so cross-site pages cannot send it).
+  const web = opts.web ? { dir: opts.web.dir, pair: randomBytes(18).toString('base64url'), pairUntil: Date.now() + 5 * 60_000, sessions: new Map<string, string>() } : undefined;
+  let origin = '';
+  const page = (res: http.ServerResponse, status: number, msg: string) => {
+    res.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': UI_CSP, 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
+    res.end(`<!doctype html><meta charset="utf-8"><title>JL CON</title><body style="font:16px system-ui;background:#0e1014;color:#e8eaee;padding:40px"><h2>JL CON</h2><p>${msg}</p>`);
+  };
+  /** true = response sent; string = owner token for an authorised web RPC; false = not a web request. */
+  function serveWeb(req: http.IncomingMessage, res: http.ServerResponse): true | string | false {
+    if (!web) return false;
+    const u = new URL(req.url ?? '/', origin);
+    const isWeb = u.pathname === '/ui' || u.pathname.startsWith('/ui/') || (u.pathname === '/api/rpc' && req.headers['x-jlcon-client'] === 'web-ui');
+    if (!isWeb) return false;
+    if (req.headers.host !== origin.replace('http://', '')) return (page(res, 403, 'Host inválido.'), true);
+    const sid = /(?:^|;\s*)jlc_web=([A-Za-z0-9_-]+)/.exec(String(req.headers.cookie ?? ''))?.[1];
+    const owner = sid ? web.sessions.get(sid) : undefined;
+    if (req.method === 'GET' && u.pathname === '/ui/pair') {
+      const code = u.searchParams.get('code') ?? '';
+      if (!web.pair || code !== web.pair || Date.now() > web.pairUntil) return (page(res, 403, 'Link de pareamento inválido, expirado ou já usado. Rode <code>npm run web</code> de novo.'), true);
+      web.pair = ''; // single use
+      const id = randomBytes(32).toString('base64url');
+      web.sessions.set(id, svc.tokens.issue({ role: 'owner', name: 'web-ui' }));
+      res.writeHead(302, { 'set-cookie': `jlc_web=${id}; HttpOnly; SameSite=Strict; Path=/`, location: '/ui/', 'cache-control': 'no-store' });
+      res.end();
+      return true;
+    }
+    if (!owner) return (page(res, 401, 'Sessão não pareada. Abra o link impresso por <code>npm run web</code>.'), true);
+    if (u.pathname === '/api/rpc') {
+      if (req.method !== 'POST' || req.headers.origin !== origin) return (page(res, 403, 'Origem não permitida.'), true);
+      return owner;
+    }
+    const name = u.pathname === '/ui' ? '' : u.pathname.slice(4);
+    if (req.method !== 'GET' || !Object.hasOwn(UI_FILES, name)) return (page(res, 404, 'Não encontrado.'), true);
+    if (u.pathname === '/ui') {
+      res.writeHead(302, { location: '/ui/' });
+      res.end();
+      return true;
+    }
+    res.writeHead(200, { 'content-type': UI_FILES[name], 'content-security-policy': UI_CSP, 'x-content-type-options': 'nosniff', 'x-frame-options': 'DENY', 'referrer-policy': 'no-referrer', 'cache-control': 'no-store' });
+    res.end(fs.readFileSync(path.join(web.dir, name || 'index.html')));
+    return true;
+  }
+
   const server = http.createServer(async (req, res) => {
     const send = (status: number, body: unknown) => {
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(body));
     };
     try {
+      // Local web mode (npm run web): the UI page itself is served here, to this exact origin only.
+      if (web) {
+        const handled = serveWeb(req, res);
+        if (handled === true) return;
+        if (typeof handled === 'string') {
+          const body = await readBody(req);
+          const { method, params } = JSON.parse(body || '{}');
+          return send(200, { result: await rpc.call(svc.tokens.resolve(handled)!, method, params) });
+        }
+      }
       // Only loopback, and never from a browser page (no CORS, reject Origin headers).
       if (req.headers.origin) return send(403, { error: 'browser origins are not allowed' });
       const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -64,6 +123,7 @@ export async function startDaemon(opts: { home?: string; port?: number; ownerTok
   await new Promise<void>((r) => server.listen(opts.port ?? 0, '127.0.0.1', r));
   const port = (server.address() as { port: number }).port;
   const url = `http://127.0.0.1:${port}`;
+  origin = url;
   svc.configure({ url, mcp: { command: process.execPath, args: [path.join(here, 'mcp.mjs')] } });
   svc.start();
   manager.start();
@@ -84,7 +144,8 @@ export async function startDaemon(opts: { home?: string; port?: number; ownerTok
       /* ignore */
     }
   };
-  return { url, port, ownerToken: owner, operatorToken: operator, svc, manager, close };
+  const pairUrl = web ? `${url}/ui/pair?code=${web.pair}` : undefined;
+  return { url, port, pairUrl, ownerToken: owner, operatorToken: operator, svc, manager, close };
 }
 
 function readBody(req: http.IncomingMessage): Promise<string> {

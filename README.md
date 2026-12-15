@@ -13,9 +13,26 @@ Requisitos: Node 22+ (testado com 26.13), Git.
 
 ```powershell
 npm install
-npm test          # build + 22 testes automatizados
+npm test          # build + 29 testes automatizados
 npm run app       # abre o app (Electron)
+npm run web -- --brave   # mesma interface no navegador local (Brave), sem o Electron
+npm run tour      # roteiro automático da sede 3D: cliques e teclas reais, PNGs e clipe em docs/proofs/sede-3d
 ```
+
+### Sede 3D — a tela principal
+
+O Prédio é uma sede em 3D (Three.js) cortada na frente, com três andares: **Direção** (Gerente Geral, quadro do plano, sala de reunião), **Engenharia** e **Operações/QA**. O andar de cada agente vem da função dele (implementação/pesquisa → Engenharia; testes, revisão, documentação → Operações/QA); o perfil não muda.
+
+- Mouse/trackpad: arrastar gira, botão direito ou Shift move, roda/pinça dá zoom.
+- Teclado: `1` `2` `3` andares, `0`/`Esc` visão geral, `←`/`→` próximo agente, `F` liga/desliga "acompanhar".
+- Clicar num andar (na visão geral) aproxima a câmera e tira da frente os andares de cima; clicar num personagem leva até a mesa dele e abre o painel **Agente**: tarefa atual e motivo, ações reais do Deskcrew, entregas (com diff), histórico e personalização (nome, função, história, aparência — com prévia ao vivo na cena).
+- Estados vêm do orquestrador: **aguardando** (fila/dependência), **trabalhando**, **revisando** (tarefa de revisão rodando), **bloqueado** (falha ou proposta de reatribuição pendente), **concluído**, **livre**.
+- "Acompanhar" leva a câmera até quem acabou de pegar uma tarefa.
+- Cada andar mostra no mínimo 8 mesas; mais agentes = mais fileiras no mesmo andar.
+- Agente no roteiro de teste mostra a etiqueta **SIMULAÇÃO**; o quadro do gerente mostra **PLANO SIMULADO** quando o plano veio das regras.
+- **Planta 2D** continua disponível como opção leve (e é usada automaticamente se não houver WebGL). Todos os controles da missão ficam no topo e nos painéis, sem depender da cena.
+
+**Modo navegador** (`npm run web`): o daemon serve a interface em `http://127.0.0.1:<porta>/ui/`. O link impresso é de uso único (5 min) e troca por um cookie HttpOnly/SameSite=Strict; a API só aceita a página dessa mesma origem e Host. As permissões são as mesmas do app. Não rode o app e o modo web ao mesmo tempo (o modo web recusa se já houver daemon).
 
 ### Gerente Geral — a porta de entrada
 
@@ -117,7 +134,11 @@ Testado em 15/12/2026, Windows 11 Pro 10.0.26300, Node 26.13.1, Electron 45.7.
 | Pausar / cancelar (mata árvore de processos, revoga desktop) | **Funcionou** | teste de cancelamento |
 | Mão dupla: cliente MCP cria/edita subagente → CLI acha → tarefa → painel | **Funcionou no nível de protocolo** | `tests/two-way.test.ts` (cliente MCP do SDK oficial, não uma IA) |
 | Mesma ação via IA externa real (Codex/Claude chamando o MCP) | **Não testado** | bloqueado pelas contas (abaixo) |
-| Prédio como escritório habitado: Gerente na Diretoria + agentes de corpo inteiro nas mesas, por andar | **Funcionou** | `site/office-working.png`, `site/office-stuck.png`, `site/office-profile.png` (capturas do app real) |
+| Sede 3D navegável: visão geral → zoom no andar → clique no agente → missão ao gerente → tarefas distribuídas → estados mudam → visão geral | **Funcionou** (roteiro automático com teclas e cliques reais na janela, 7/7) | `docs/proofs/sede-3d/tour-report.json`, PNGs e `zoom-ate-a-mesa.mp4`/`.gif` na mesma pasta; agentes no roteiro de teste (SIMULAÇÃO) |
+| Câmera "acompanhar" segue quem pegou cada tarefa | **Funcionou** | mesmo relatório (visitou Ana e Téo) |
+| Ação do Deskcrew no painel do agente | **Implementado, não exercitado nesta rodada** | lê só eventos `desk` gravados pelo daemon; a cena não desenha cursor nem clique |
+| Modo navegador (Brave) com pareamento de uso único | **Funcionou** | `tests/web-and-hq.test.ts` (cookie HttpOnly, link de uso único, origem/Host, só arquivos da UI) |
+| Prédio 2D (anterior, agora opção leve): Gerente na Diretoria + agentes de corpo inteiro nas mesas, por andar | **Funcionou** | `site/office-working.png`, `site/office-stuck.png`, `site/office-profile.png` (capturas do app real) |
 | Estados animados a partir de eventos reais: trabalhando, esperando, travado, entregue, livre | **Funcionou** | trabalhando/esperando/entregue com roteiro de teste; **travado com falha real do Codex** ("out of credits") |
 | Clique no personagem: tarefa atual + motivo, histórico real, personalização (cabelo, roupa, acessório, cores) | **Funcionou** | `site/office-profile.png`; aparência é ficção editável, validada no servidor, separada da atividade |
 | Cor do avatar = cor do cursor no Deskcrew | **Não implementado** | o Deskcrew escolhe a cor pelo nome; a roupa do personagem usa a cor do agente |
