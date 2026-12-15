@@ -28,6 +28,17 @@
 
   <main>
     <section id="tab-building" class="tab on">
+     <div class="workspace">
+      <div class="office-wrap">
+        <div class="office-legend">
+          <span><i class="lg-work"></i>trabalhando</span><span><i class="lg-wait"></i>esperando</span><span><i class="lg-stuck"></i>travado</span><span><i class="lg-done"></i>entregue</span><span><i class="lg-idle"></i>livre</span>
+          <span class="note">· estado vem dos eventos reais · clique num personagem</span>
+        </div>
+        <div id="office"></div>
+      </div>
+      <aside class="side">
+       <div class="side-tabs"><button data-side="manager" class="on">Gerente</button><button data-side="tasks">Quem faz o quê</button><button data-side="tables">Tabelas</button></div>
+       <div class="side-pane on" id="side-manager">
       <section class="manager">
         <div class="manager-head">
           <div class="gg">GG</div>
@@ -54,7 +65,11 @@
           </div>
         </form>
       </section>
-      <div id="floors"></div>
+       </div>
+       <div class="side-pane" id="side-tasks"></div>
+       <div class="side-pane" id="side-tables"><div id="floors"></div></div>
+      </aside>
+     </div>
     </section>
     <section id="tab-integrations" class="tab"><div id="integrations"></div></section>
     <section id="tab-events" class="tab"><div id="events"></div></section>

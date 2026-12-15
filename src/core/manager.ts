@@ -9,16 +9,16 @@ import type { Service } from './service.js';
 import { assertCan } from './permissions.js';
 import { createDisposableRepo } from '../git/workspace.js';
 import { SAMPLE_ROLES, SAMPLE_SEED } from './sample.js';
-import type { AgentProfile, AgentTool, ChatMessage, Mission, MissionPlan, MissionReport, Principal, Proposal, ProviderId, ScriptStep, Task } from './types.js';
+import type { AgentLook, AgentProfile, AgentTool, ChatMessage, Mission, MissionPlan, MissionReport, Principal, Proposal, ProviderId, ScriptStep, Task } from './types.js';
 
 export type RoleKey = 'pesquisa' | 'implementacao' | 'testes' | 'revisao' | 'documentacao';
 
-export const ROLES: Record<RoleKey, { label: string; match: RegExp; tools: AgentTool[]; defaultName: string; color: string }> = {
-  pesquisa: { label: 'Pesquisa', match: /pesquis|research|analis|investig/, tools: ['fs.write', 'jlcon.read'], defaultName: 'Lia', color: '#00bcd4' },
-  implementacao: { label: 'Implementação', match: /implement|desenvolv|program|codig|dev\b|engenh/, tools: ['fs.write', 'shell', 'jlcon.read'], defaultName: 'Ana', color: '#ff7a45' },
-  testes: { label: 'Testes', match: /test|qualidade|\bqa\b|verific/, tools: ['fs.write', 'shell', 'jlcon.read'], defaultName: 'Téo', color: '#36cfc9' },
-  revisao: { label: 'Revisão', match: /revis|review|auditor/, tools: ['fs.write', 'jlcon.read'], defaultName: 'Rui', color: '#9254de' },
-  documentacao: { label: 'Documentação', match: /document|redat|escrit|\bdocs?\b/, tools: ['fs.write', 'jlcon.read'], defaultName: 'Dora', color: '#52c41a' },
+export const ROLES: Record<RoleKey, { label: string; match: RegExp; tools: AgentTool[]; defaultName: string; color: string; look: AgentLook }> = {
+  pesquisa: { label: 'Pesquisa', match: /pesquis|research|analis|investig/, tools: ['fs.write', 'jlcon.read'], defaultName: 'Lia', color: '#00bcd4', look: { hairStyle: 'curto', outfit: 'camisa', accessory: 'bone', skin: '#c98e62', hair: '#1c1c1c', pants: '#3d4a3a' } },
+  implementacao: { label: 'Implementação', match: /implement|desenvolv|program|codig|dev\b|engenh/, tools: ['fs.write', 'shell', 'jlcon.read'], defaultName: 'Ana', color: '#ff7a45', look: { hairStyle: 'longo', outfit: 'camiseta', accessory: 'nenhum', skin: '#e8b58f', hair: '#5a3825', pants: '#1f2d3d' } },
+  testes: { label: 'Testes', match: /test|qualidade|\bqa\b|verific/, tools: ['fs.write', 'shell', 'jlcon.read'], defaultName: 'Téo', color: '#36cfc9', look: { hairStyle: 'cacheado', outfit: 'moletom', accessory: 'fone', skin: '#7a4a2a', hair: '#1c1c1c', pants: '#3b3b3b' } },
+  revisao: { label: 'Revisão', match: /revis|review|auditor/, tools: ['fs.write', 'jlcon.read'], defaultName: 'Rui', color: '#9254de', look: { hairStyle: 'careca', outfit: 'camisa', accessory: 'oculos', skin: '#f6d3b3', hair: '#cfcfcf', pants: '#4a3b2a' } },
+  documentacao: { label: 'Documentação', match: /document|redat|escrit|\bdocs?\b/, tools: ['fs.write', 'jlcon.read'], defaultName: 'Dora', color: '#52c41a', look: { hairStyle: 'coque', outfit: 'jaleco', accessory: 'oculos', skin: '#a0663f', hair: '#8e3b26', pants: '#2f3a4f' } },
 };
 
 export interface PlannedTask {
@@ -232,6 +232,7 @@ export class Manager {
       provider: executor,
       tools: r.tools, // exactly what the role needs, nothing more
       color: r.color,
+      look: r.look,
       floor: 'Equipe do Gerente',
     });
     return { agent, created: true };

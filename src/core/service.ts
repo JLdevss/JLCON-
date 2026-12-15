@@ -3,11 +3,26 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { Store, newId, now } from './store.js';
 import { assertCan, TokenRegistry, PermissionError } from './permissions.js';
-import type { AgentProfile, AgentTool, DeskGrant, Mission, MissionLimits, Principal, ProviderId, ScriptStep, Session, Task, TaskResult } from './types.js';
+import type { AgentLook, AgentProfile, AgentTool, DeskGrant, Mission, MissionLimits, Principal, ProviderId, ScriptStep, Session, Task, TaskResult } from './types.js';
 import { ALL_AGENT_TOOLS } from './types.js';
 import type { Adapter } from '../adapters/types.js';
 import { addWorktree, applyBranch, branchDiff, commitWorktree, createDisposableRepo, headOf, mergeInto, predictConflicts } from '../git/workspace.js';
 import { lastRuntimeError } from '../adapters/detect.js';
+
+const HEX = /^#[0-9a-f]{6}$/i;
+/** Only known values; anything else is dropped (the look is rendered into SVG). */
+export function sanitizeLook(l: unknown): AgentLook {
+  const o = (l ?? {}) as Record<string, unknown>;
+  const pick = <T extends string>(v: unknown, allowed: readonly T[]) => (allowed.includes(v as T) ? (v as T) : undefined);
+  return {
+    skin: HEX.test(String(o.skin)) ? String(o.skin) : undefined,
+    hair: HEX.test(String(o.hair)) ? String(o.hair) : undefined,
+    pants: HEX.test(String(o.pants)) ? String(o.pants) : undefined,
+    hairStyle: pick(o.hairStyle, ['curto', 'longo', 'coque', 'cacheado', 'careca', 'moicano'] as const),
+    outfit: pick(o.outfit, ['camiseta', 'moletom', 'camisa', 'jaleco', 'terno'] as const),
+    accessory: pick(o.accessory, ['nenhum', 'oculos', 'fone', 'bone'] as const),
+  };
+}
 
 export class NotFound extends Error {
   status = 404;
@@ -131,6 +146,7 @@ export class Service {
       color: input.color && /^#[0-9a-f]{6}$/i.test(input.color) ? input.color : COLORS[this.state.agents.length % COLORS.length],
       provider: input.provider ?? 'codex-cli',
       model: input.model,
+      look: input.look ? sanitizeLook(input.look) : undefined,
       tools,
       floor: input.floor ?? 'Térreo',
       createdBy: p.role === 'agent' ? `agent:${p.agentId}` : p.name,
@@ -152,11 +168,12 @@ export class Service {
     const a = this.agent(id);
     const permissionBearing = patch.tools !== undefined || patch.provider !== undefined || patch.model !== undefined;
     assertCan(p, permissionBearing ? 'agent.edit.tools' : 'agent.edit');
-    const editable: (keyof AgentProfile)[] = ['name', 'role', 'description', 'story', 'avatar', 'color', 'floor', 'provider', 'model', 'tools'];
+    const editable: (keyof AgentProfile)[] = ['name', 'role', 'description', 'story', 'avatar', 'color', 'floor', 'provider', 'model', 'tools', 'look'];
     for (const k of editable) {
       if (patch[k] === undefined) continue;
       if (k === 'tools') a.tools = this.validTools(patch.tools as string[]);
       else if (k === 'color' && !/^#[0-9a-f]{6}$/i.test(String(patch.color))) throw new BadRequest('color must be #rrggbb');
+      else if (k === 'look') a.look = sanitizeLook(patch.look);
       else (a as unknown as Record<string, unknown>)[k] = patch[k];
     }
     a.updatedAt = now();

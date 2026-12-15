@@ -1,6 +1,7 @@
 import type { AgentProfile, DeskGrant, JlEvent, Mission, Task } from '../core/types.js';
 import type { AgentMetrics } from '../core/service.js';
 import type { IntegrationStatus } from '../adapters/types.js';
+import { lookFor, person, renderOffice, type OfficeAgent, type OfficeManager, type PersonState } from './office.js';
 
 declare global {
   interface Window {
@@ -47,6 +48,12 @@ document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
   }),
 );
 
+document.querySelectorAll<HTMLButtonElement>('.side-tabs button').forEach((b) => b.addEventListener('click', () => showSide(b.dataset.side!)));
+function showSide(name: string) {
+  document.querySelectorAll('.side-tabs button').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.side === name));
+  document.querySelectorAll('.side-pane').forEach((p) => p.classList.toggle('on', p.id === 'side-' + name));
+}
+
 // ───────── mission controls ─────────
 $('#mission').addEventListener('change', (e) => ((currentMission = (e.target as HTMLSelectElement).value), void refresh()));
 $('#btn-start').addEventListener('click', () => currentMission && act(() => rpc('startMission', { id: currentMission })));
@@ -55,6 +62,7 @@ $('#btn-cancel').addEventListener('click', () => currentMission && confirm('Canc
 $('#max-par').addEventListener('change', (e) => currentMission && act(() => rpc('updateLimits', { id: currentMission, limits: { maxParallelSessions: Number((e.target as HTMLInputElement).value) } })));
 // ───────── Gerente Geral (single chat) ─────────
 let chatCount = -1;
+let pendingProps: { id: string; taskId: string; fromAgentId: string; toAgentId?: string; reason: string; status: string }[] = [];
 let chatMission = '';
 $('#ask').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -87,7 +95,8 @@ async function renderManager() {
       : '<p class="note">Nenhuma conversa ainda. Escreva a missão abaixo.</p>';
     box.scrollTop = box.scrollHeight;
   }
-  const props = (await rpc<{ id: string; taskId: string; fromAgentId: string; toAgentId?: string; reason: string; status: string }[]>('proposals', { missionId: currentMission || undefined })).filter((p) => p.status === 'pending');
+  const props = (await rpc<typeof pendingProps>('proposals', { missionId: currentMission || undefined })).filter((p) => p.status === 'pending');
+  pendingProps = props;
   const name = (id?: string) => agents.find((a) => a.id === id)?.name ?? '—';
   const task = (id: string) => progress.flatMap((p) => p.tasks).find((t) => t.id === id);
   $('#proposals').innerHTML = props
@@ -174,20 +183,10 @@ function renderFloors() {
       const crew = agents.filter((a) => a.floor === floor);
       const ms = crew.map((a) => metrics.find((m) => m.agentId === a.id)!).filter(Boolean);
       const running = ms.filter((m) => m.status === 'running').length;
-      const cards = crew
-        .map((a) => {
-          const m = metrics.find((x) => x.agentId === a.id);
-          return `<div class="card" data-agent="${a.id}">
-            <div class="avatar" data-bg="${esc(a.color)}">${esc(a.avatar)}<span class="dot ${m?.status}"></span></div>
-            <div><div class="name">${esc(a.name)}</div><div class="role">${esc(a.role)}</div>
-            <div><span class="badge">${esc(a.provider)}${a.model ? ' · ' + esc(a.model) : ''}</span>${m?.simulated ? '<span class="badge sim">SIMULADO · sem IA</span>' : ''}${m?.deskActions ? `<span class="badge desk">cursor ${m.deskActions}</span>` : ''}</div>
-            <div class="now">${m?.status === 'running' ? '▶ ' + esc(m.currentTask) : esc(m?.status ?? 'idle')}</div></div></div>`;
-        })
-        .join('');
       const live = ms
         .map((m) => {
           const a = agents.find((x) => x.id === m.agentId)!;
-          return `<tr><td><b data-fg="${esc(a.color)}">${esc(a.name)}</b></td><td>${esc(m.status)}</td><td>${esc(m.currentTask ?? '—')}</td><td class="num">${dur(m.activeMs)}</td><td class="num">${dur(m.waitingMs)}</td><td>${esc(m.lastAction ?? '—')}</td><td>${ago(m.lastActionAt)}</td></tr>`;
+          return `<tr><td><b data-fg="${esc(a.color)}">${esc(a.name)}</b>${m.simulated ? ' <span class="badge sim">sim</span>' : ''}</td><td>${esc(m.status)}</td><td>${esc(m.currentTask ?? '—')}</td><td class="num">${dur(m.activeMs)}</td><td class="num">${dur(m.waitingMs)}</td><td>${esc(m.lastAction ?? '—')}</td><td>${ago(m.lastActionAt)}</td></tr>`;
         })
         .join('');
       const deliv = ms
@@ -202,7 +201,6 @@ function renderFloors() {
         .join('');
       return `<section class="floor">
         <div class="floor-head"><h2>${esc(floor)}</h2><span class="meta">${crew.length} agentes · ${running} trabalhando agora</span></div>
-        <div class="crew">${cards || '<span class="note">sem agentes</span>'}</div>
         <div class="tables">
           <div><h3>Atividade ao vivo</h3><table><tr><th>Agente</th><th>Status</th><th>Tarefa</th><th>Ativo</th><th>Espera</th><th>Última ação</th><th>Quando</th></tr>${live}</table></div>
           <div><h3>Entregas (Git, testes e eventos verificados)</h3><table><tr><th>Agente</th><th>Tarefas</th><th>Testes</th><th>Arquivos</th><th>Linhas</th><th>Artefatos</th><th>Cliques reais</th></tr>${deliv}</table>
@@ -211,14 +209,77 @@ function renderFloors() {
       </section>`;
     })
     .join('');
-  $('#floors').insertAdjacentHTML('afterbegin', missionSection(pr?.mission, tasks));
+  $('#side-tasks').innerHTML = missionSection(pr?.mission, tasks) || '<p class="note">Nenhuma tarefa nesta missão ainda.</p>';
+  paint($('#side-tasks'));
   paint();
-  document.querySelectorAll<HTMLElement>('.card').forEach((c) => c.addEventListener('click', () => openAgent(c.dataset.agent)));
   document.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => b.addEventListener('click', () => showDiff(b.dataset.diff!)));
   document.querySelectorAll<HTMLButtonElement>('[data-apply]').forEach((b) =>
     b.addEventListener('click', () => confirm('Juntar esta entrega na branch main do repositório DESCARTÁVEL da missão? O seu projeto original não é tocado.') && act(() => rpc('applyTask', { id: b.dataset.apply }))),
   );
   document.querySelector('#btn-conflicts')?.addEventListener('click', showConflicts);
+}
+
+// ───────── office view ─────────
+let officeSig = '';
+const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+function agentState(a: AgentProfile, tasks: Task[]): [PersonState, string | undefined] {
+  const m = metrics.find((x) => x.agentId === a.id);
+  const mine = tasks.filter((t) => t.agentId === a.id);
+  const title = (id: string) => tasks.find((t) => t.id === id)?.title ?? 'outra tarefa';
+  const prop = pendingProps.find((p) => p.fromAgentId === a.id);
+  if (prop) return ['stuck', short(prop.reason.replace(/^falhou: /, ''), 28)];
+  if (m?.status === 'running') return ['working', m.currentTask];
+  if (mine.some((t) => t.status === 'failed')) return ['stuck', 'falhou'];
+  const blocked = mine.find((t) => t.status === 'blocked');
+  if (blocked) {
+    const dep = blocked.dependsOn.find((d) => tasks.find((t) => t.id === d)?.status !== 'done');
+    return ['waiting', `esperando: ${dep ? title(dep) : 'decisão'}`];
+  }
+  if (mine.some((t) => t.status === 'queued')) return ['waiting', 'na fila'];
+  if (mine.some((t) => t.status === 'paused')) return ['waiting', 'pausado'];
+  if (mine.length && mine.every((t) => t.status === 'done')) return ['done', undefined];
+  return ['idle', undefined];
+}
+
+function renderOfficeView() {
+  const pr = progress.find((p) => p.mission.id === currentMission);
+  const tasks = pr?.tasks ?? [];
+  const m = pr?.mission;
+  const busyFloors = new Set(tasks.map((t) => agents.find((a) => a.id === t.agentId)?.floor));
+  const floorNames = [...new Set(agents.map((a) => a.floor))].sort((x, y) => Number(busyFloors.has(y)) - Number(busyFloors.has(x)));
+  const floors = floorNames.map((fl) => {
+    const people: OfficeAgent[] = agents
+      .filter((a) => a.floor === fl)
+      .map((a) => {
+        const [state, bubble] = agentState(a, tasks);
+        const mt = metrics.find((x) => x.agentId === a.id);
+        return { agent: a, state, bubble, simulated: !!mt?.simulated, deskActions: mt?.deskActions ?? 0 };
+      });
+    const working = people.filter((p) => p.state === 'working').length;
+    return { title: fl, sub: `${people.length} agentes · ${working} trabalhando`, people };
+  });
+  const done = tasks.filter((t) => t.status === 'done').length;
+  const running = tasks.filter((t) => t.status === 'running').length;
+  const waiting = tasks.filter((t) => ['blocked', 'queued', 'paused'].includes(t.status)).length;
+  const mgr: OfficeManager = !m
+    ? { state: 'idle', board: ['Sem missão ainda', 'Escreva no chat ao lado →'], bubble: 'qual é a missão?' }
+    : {
+        state: pendingProps.length ? 'alert' : m.status === 'running' ? 'working' : m.status === 'done' ? 'done' : m.status === 'failed' ? 'alert' : 'idle',
+        board: [short(m.title, 40), `${done}/${tasks.length} entregues`, `${running} trabalhando · ${waiting} esperando`],
+        planLabel: m.plan?.simulated ? 'PLANO SIMULADO · sem IA' : undefined,
+        bubble: pendingProps.length ? `${pendingProps.length} decisão(ões) pendente(s)` : m.status === 'running' ? `coordenando ${tasks.length} tarefas` : m.status === 'done' ? 'relatório pronto' : m.status === 'failed' ? 'preciso da sua decisão' : undefined,
+      };
+  const sig = JSON.stringify([mgr, floors.map((f) => [f.title, f.sub, f.people.map((p) => [p.agent.id, p.agent.name, p.agent.role, p.agent.color, p.agent.look, p.state, p.bubble, p.simulated, p.deskActions])])]);
+  if (sig === officeSig) return; // keep CSS animations running between polls
+  officeSig = sig;
+  $('#office').innerHTML = renderOffice(mgr, floors);
+  $('#office').querySelectorAll<SVGGElement>('.person').forEach((el) => {
+    const id = el.dataset.agent!;
+    const open = () => (id === 'manager' ? showSide('manager') : openAgent(id));
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && open());
+  });
 }
 
 function colorPatch(p: string) {
@@ -261,14 +322,33 @@ async function openAgent(id?: string) {
   const a = id ? agents.find((x) => x.id === id) : undefined;
   const hist = id ? await rpc<{ title: string; status: string; endedAt?: string; result?: { files: number; linesAdded: number; linesRemoved: number; tests?: boolean } }[]>('agentHistory', { id }) : [];
   const v = (k: keyof AgentProfile, d = '') => esc((a?.[k] as string) ?? d);
+  const look = lookFor({ id: a?.id ?? 'novo', look: a?.look });
+  const sel = (opts: string[], cur: string) => opts.map((o) => `<option ${o === cur ? 'selected' : ''}>${o}</option>`).join('');
+  // current task, straight from the orchestrator (not from the character's story)
+  const allTasks = progress.flatMap((p) => p.tasks);
+  const now = a ? allTasks.find((t) => t.agentId === a.id && ['running', 'blocked', 'queued', 'paused'].includes(t.status)) : undefined;
+  const nowHtml = a
+    ? `<div class="drawer-now"><b>Agora:</b> ${now ? `${esc(now.title)} — <i>${esc(now.status)}</i>${now.rationale ? `<div class="note">Por que ${esc(a.name)}: ${esc(now.rationale)}</div>` : ''}` : '<span class="note">sem tarefa em andamento</span>'}
+       ${pendingProps.some((p) => p.fromAgentId === a.id) ? '<div class="minus">O gerente propôs reatribuir uma tarefa deste agente — veja no chat.</div>' : ''}</div>`
+    : '';
   $('#drawer-body').innerHTML = `<div class="split"><div>
-    <h3>${a ? 'Perfil do subagente' : 'Novo subagente'}</h3>
+    <svg class="look-preview" viewBox="-60 -150 120 165" id="look-preview"></svg>
+    <h3>${a ? 'Perfil do subagente' : 'Novo subagente'}</h3>${nowHtml}
     <div class="row2"><div><label>Nome</label><input name="name" value="${v('name')}" required></div><div><label>Cargo</label><input name="role" value="${v('role')}" required></div></div>
     <label>O que faz</label><input name="description" value="${v('description')}">
     <label>História (ficção editável — separada da atividade medida)</label><textarea name="story" rows="3">${v('story')}</textarea>
     <div class="row2"><div><label>Avatar (até 2 letras ou emoji)</label><input name="avatar" maxlength="4" value="${v('avatar')}"></div><div><label>Cor (também a cor do cursor quando age no desktop)</label><input name="color" type="color" value="${v('color', '#ffb020')}"></div></div>
     <div class="row2"><div><label>Provedor</label><select name="provider">${['codex-cli', 'claude-code', 'simulated'].map((p) => `<option ${a?.provider === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div><div><label>Modelo (opcional)</label><input name="model" value="${v('model')}"></div></div>
     <label>Andar / equipe</label><input name="floor" value="${v('floor', 'Térreo')}">
+    <label>Aparência no escritório (ficção — não muda o que o agente pode fazer)</label>
+    <div class="look-grid">
+      <div><label>Cabelo</label><select name="look_hairStyle">${sel(['curto', 'longo', 'coque', 'cacheado', 'careca', 'moicano'], look.hairStyle)}</select></div>
+      <div><label>Roupa</label><select name="look_outfit">${sel(['camiseta', 'moletom', 'camisa', 'jaleco', 'terno'], look.outfit)}</select></div>
+      <div><label>Acessório</label><select name="look_accessory">${sel(['nenhum', 'oculos', 'fone', 'bone'], look.accessory)}</select></div>
+      <div><label>Pele</label><input type="color" name="look_skin" value="${look.skin}"></div>
+      <div><label>Cor do cabelo</label><input type="color" name="look_hair" value="${look.hair}"></div>
+      <div><label>Calça</label><input type="color" name="look_pants" value="${look.pants}"></div>
+    </div>
     <label>Ferramentas permitidas</label><div class="tools">${TOOLS.map(([t, d]) => `<label title="${d}"><input type="checkbox" name="tool" value="${t}" ${a?.tools.includes(t as never) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
     <p class="note">Controle do desktop nunca vem de uma ferramenta: cada uso exige sua autorização por missão e por janela.</p>
     <div class="actions"><button value="cancel">Fechar</button><button class="primary" id="save" value="save">Salvar</button></div>
@@ -278,13 +358,26 @@ async function openAgent(id?: string) {
         : '<p class="note">Nenhuma tarefa ainda.</p>'
     }</div>${a ? `<p class="note">Criado por ${esc(a.createdBy)} em ${esc(a.createdAt)}</p>` : ''}</div></div>`;
   paint($('#drawer-body'));
+  const form = $<HTMLFormElement>('#drawer-body');
+  const readLook = () => {
+    const f = new FormData(form);
+    return Object.fromEntries([...f.entries()].filter(([k]) => k.startsWith('look_')).map(([k, val]) => [k.slice(5), String(val)]));
+  };
+  const preview = () => {
+    const f = new FormData(form);
+    const l = lookFor({ id: a?.id ?? 'novo', look: readLook() as AgentProfile['look'] });
+    $('#look-preview').innerHTML = person('preview', String(f.get('name') ?? ''), String(f.get('color') || '#ffb020'), l, 'idle');
+  };
+  preview();
+  form.addEventListener('input', preview);
   const dlg = $<HTMLDialogElement>('#drawer');
   dlg.showModal();
   $('#save').addEventListener('click', async (e) => {
     e.preventDefault();
-    const f = new FormData($<HTMLFormElement>('#drawer-body'));
-    const data: Record<string, unknown> = Object.fromEntries([...f.entries()].filter(([k]) => k !== 'tool'));
+    const f = new FormData(form);
+    const data: Record<string, unknown> = Object.fromEntries([...f.entries()].filter(([k]) => k !== 'tool' && !k.startsWith('look_')));
     data.tools = f.getAll('tool');
+    data.look = readLook();
     if (!data.model) delete data.model;
     const ok = await act(() => (a ? rpc('updateAgent', { id: a.id, patch: data }) : rpc('createAgent', data)));
     if (ok) dlg.close();
@@ -324,6 +417,7 @@ async function refresh() {
   renderGrants();
   if (!$<HTMLDialogElement>('#drawer').open && !$<HTMLDialogElement>('#diff').open) renderFloors();
   await renderManager();
+  renderOfficeView();
   await renderEvents();
 }
 

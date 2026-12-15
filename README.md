@@ -117,7 +117,11 @@ Testado em 15/12/2026, Windows 11 Pro 10.0.26300, Node 26.13.1, Electron 45.7.
 | Pausar / cancelar (mata árvore de processos, revoga desktop) | **Funcionou** | teste de cancelamento |
 | Mão dupla: cliente MCP cria/edita subagente → CLI acha → tarefa → painel | **Funcionou no nível de protocolo** | `tests/two-way.test.ts` (cliente MCP do SDK oficial, não uma IA) |
 | Mesma ação via IA externa real (Codex/Claude chamando o MCP) | **Não testado** | bloqueado pelas contas (abaixo) |
-| Interface (andares, cartões, 2 tabelas, tarefas, diff, perfis editáveis) | **Funcionou** | `site/demo.png`, `site/demo-running.png` (capturas do app real) |
+| Prédio como escritório habitado: Gerente na Diretoria + agentes de corpo inteiro nas mesas, por andar | **Funcionou** | `site/office-working.png`, `site/office-stuck.png`, `site/office-profile.png` (capturas do app real) |
+| Estados animados a partir de eventos reais: trabalhando, esperando, travado, entregue, livre | **Funcionou** | trabalhando/esperando/entregue com roteiro de teste; **travado com falha real do Codex** ("out of credits") |
+| Clique no personagem: tarefa atual + motivo, histórico real, personalização (cabelo, roupa, acessório, cores) | **Funcionou** | `site/office-profile.png`; aparência é ficção editável, validada no servidor, separada da atividade |
+| Cor do avatar = cor do cursor no Deskcrew | **Não implementado** | o Deskcrew escolhe a cor pelo nome; a roupa do personagem usa a cor do agente |
+| Tabelas e chat como painéis secundários (Gerente · Quem faz o quê · Tabelas) | **Funcionou** | mesmas capturas |
 | Deskcrew: 4 cursores, 4 sessões, 4 janelas descartáveis | **Funcionou de verdade no Windows** | `docs/proofs/*/REPORT.md`: estado final das janelas + eventos + log do Deskcrew batem |
 | Deskcrew: recusa de janela não autorizada | **Funcionou** | mesmo relatório |
 | Deskcrew: as sessões eram IA? | **Não — roteiro de teste** | processos reais com roteiro fixo, marcados "SIMULADO · sem IA" |

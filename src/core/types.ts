@@ -24,6 +24,16 @@ export type AgentTool =
 
 export const ALL_AGENT_TOOLS: AgentTool[] = ['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request'];
 
+/** Visual identity in the office (fiction, editable). Never derived from or mixed with measured activity. */
+export interface AgentLook {
+  skin?: string;
+  hair?: string;
+  hairStyle?: 'curto' | 'longo' | 'coque' | 'cacheado' | 'careca' | 'moicano';
+  outfit?: 'camiseta' | 'moletom' | 'camisa' | 'jaleco' | 'terno';
+  accessory?: 'nenhum' | 'oculos' | 'fone' | 'bone';
+  pants?: string;
+}
+
 export interface AgentProfile {
   id: string;
   name: string;
@@ -32,6 +42,7 @@ export interface AgentProfile {
   story: string; // história (ficção editável, separada da atividade medida)
   avatar: string; // emoji or 1-2 letters
   color: string; // #rrggbb — also the Deskcrew cursor identity colour
+  look?: AgentLook;
   provider: ProviderId;
   model?: string;
   tools: AgentTool[];

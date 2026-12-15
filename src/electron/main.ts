@@ -66,6 +66,12 @@ app.whenReady().then(async () => {
       const img = await win.webContents.capturePage();
       fs.writeFileSync(path.join(dir, `shot-${i}.png`), img.toPNG());
     }
+    if (process.env.JLCON_SHOT_CLICK) {
+      // click the first agent in the office, exactly like a user would, and capture the profile panel
+      await win.webContents.executeJavaScript(`document.querySelector('#office .person:not([data-agent="manager"])').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
+      await new Promise((r) => setTimeout(r, 1200));
+      fs.writeFileSync(path.join(dir, 'shot-click.png'), (await win.webContents.capturePage()).toPNG());
+    }
     win.close();
   }
 });
