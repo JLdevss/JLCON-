@@ -176,6 +176,10 @@ pre.patch .a { color: var(--ok); } pre.patch .r { color: var(--bad); } pre.patch
 .lg-review { background: #b38cff; }
 .hq-hint { right: 12px; bottom: 12px; color: var(--muted); max-width: calc(52% - 18px); text-align: right; }
 .hq-sim { left: 12px; top: 12px; color: #d4c6ff; border-color: #7c5cff; background: rgba(36, 26, 69, .88); font-weight: 700; letter-spacing: .02em; }
+.hq-status { position: absolute; pointer-events: none; right: 12px; top: 12px; max-width: calc(60% - 18px); font-size: 13px; font-weight: 600; border-radius: 8px; padding: 6px 12px; color: #eaf7d4; background: rgba(11, 13, 16, .82); border: 1px solid var(--accent); }
+.hq-status:empty { display: none; }
+.floor-mode { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12.5px; }
+.floor-mode select { font-size: 12.5px; padding: 3px 6px; }
 
 .agent-panel h3 { margin: 0; font-size: 17px; }
 .agent-panel h4 { margin: 14px 0 6px; font-size: 11.5px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }

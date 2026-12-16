@@ -4,7 +4,7 @@ import { mountConnections, type VaultBridge } from './connections.js';
 import { providerNames } from '../core/providers.js';
 import { lookFor } from './look.js';
 import { HQ, STATE_LABEL, type HqAgent, type HqState, type HqView } from './hq3d.js';
-import { FLOORS, floorOf, type FloorIndex } from './hq-layout.js';
+import { DEFAULT_FLOOR_MODE, homeMission, planBuilding, statusLine, type BuildingPlan, type FloorMode } from './hq-layout.js';
 
 declare global {
   interface Window {
@@ -330,11 +330,11 @@ function renderFloors() {
 const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 /** State of a character, derived only from orchestrator data (task status, sessions, proposals) — never from its story. */
-function agentState(a: AgentProfile, tasks: Task[]): [HqState, string | undefined] {
-  const m = metrics.find((x) => x.agentId === a.id);
+function agentState(a: AgentProfile, tasks: Task[], missionId = currentMission): [HqState, string | undefined] {
+  const m = missionId === currentMission ? metrics.find((x) => x.agentId === a.id) : undefined; // metrics are per selected mission
   const mine = tasks.filter((t) => t.agentId === a.id);
   const title = (id: string) => tasks.find((t) => t.id === id)?.title ?? 'outra tarefa';
-  const prop = pendingProps.find((p) => p.fromAgentId === a.id);
+  const prop = missionId === currentMission ? pendingProps.find((p) => p.fromAgentId === a.id) : undefined;
   if (prop) return ['blocked', short(prop.reason.replace(/^falhou: /, ''), 40)];
   const run = mine.find((t) => t.status === 'running');
   if (m?.status === 'running' || run) {
@@ -358,6 +358,10 @@ let lastStates = new Map<string, HqState>();
 const followQueue: string[] = [];
 let followUntil = 0;
 let hqAgents: HqAgent[] = [];
+// One floor per project (default) or one per AI. Kept on this computer; the choice only changes the drawing.
+let floorMode: FloorMode = (localStorage.getItem('jlcon.floorMode') as FloorMode) === 'ia' ? 'ia' : DEFAULT_FLOOR_MODE;
+let plan: BuildingPlan = { mode: floorMode, floors: [], seat: {} };
+let navSig = '';
 
 /** The 3D headquarters is the only view. Without WebGL the app explains it instead of drawing a lesser copy. */
 function mountHq() {
@@ -373,12 +377,46 @@ const viewLog: string[] = [];
 function markView(v: HqView) {
   viewLog.push(`${JSON.stringify(v)} @ ${(new Error().stack ?? '').split('\n').slice(2, 6).map((l) => l.trim()).join(' < ')}`);
   if (viewLog.length > 30) viewLog.shift();
-  const key = v.mode === 'overview' ? 'overview' : String(v.floor);
+  const key = v.mode === 'overview' ? 'overview' : v.floor;
   document.querySelectorAll<HTMLButtonElement>('.floor-nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === key));
 }
-document.querySelectorAll<HTMLButtonElement>('.floor-nav button').forEach((b) =>
-  b.addEventListener('click', () => (b.dataset.view === 'overview' ? hq?.overview() : hq?.focusFloor(Number(b.dataset.view) as FloorIndex))),
-);
+/** Tabs follow the building: "Prédio — todos os andares", T, 01, 02, …, D. Rebuilt only when the floors change. */
+function renderFloorNav() {
+  const sig = JSON.stringify(plan.floors.map((f) => [f.key, f.short, f.name]));
+  if (sig === navSig) return;
+  navSig = sig;
+  const work = plan.floors.filter((f) => f.kind === 'trabalho');
+  const keyOf = (k: string) => (k === 'terreo' ? 'T' : k === 'direcao' ? 'D' : String(work.findIndex((f) => f.key === k) + 1));
+  $('#floor-nav').innerHTML =
+    `<button data-view="overview" title="Tecla 0 ou Esc">Prédio — todos os andares</button>` +
+    [...plan.floors]
+      .reverse()
+      .map((f) => {
+        const k = keyOf(f.key);
+        const tip = `${f.short} · ${f.name}${k.length === 1 && Number(k) <= 9 ? ` (tecla ${k})` : ''}`;
+        return `<button data-view="${esc(f.key)}" title="${esc(tip)}">${esc(f.kind === 'trabalho' ? f.short : f.kind === 'terreo' ? 'Térreo' : 'Direção')}</button>`;
+      })
+      .join('');
+  $('#floor-nav').querySelectorAll<HTMLButtonElement>('button').forEach((b) =>
+    b.addEventListener('click', () => (b.dataset.view === 'overview' ? hq?.overview() : hq?.focusFloor(b.dataset.view!))),
+  );
+  if (hq) markView(hq.getView());
+}
+function floorByKey(key: string) {
+  if (key === 't') return 'terreo';
+  if (key === 'd') return 'direcao';
+  const n = Number(key);
+  return n >= 1 && n <= 9 ? plan.floors.filter((f) => f.kind === 'trabalho')[n - 1]?.key : undefined;
+}
+const modeSel = document.querySelector<HTMLSelectElement>('#floor-mode');
+if (modeSel) {
+  modeSel.value = floorMode;
+  modeSel.addEventListener('change', () => {
+    floorMode = modeSel.value === 'ia' ? 'ia' : 'projeto';
+    localStorage.setItem('jlcon.floorMode', floorMode);
+    renderOfficeView();
+  });
+}
 $<HTMLInputElement>('#follow').addEventListener('change', (e) => ((follow = (e.target as HTMLInputElement).checked), (followUntil = 0)));
 
 function focusAgent(id: string) {
@@ -387,7 +425,7 @@ function focusAgent(id: string) {
 function cycleAgent(dir: 1 | -1) {
   if (!hq) return;
   const v = hq.getView();
-  const list = ['manager', ...hqAgents.filter((a) => v.mode === 'overview' || a.floor === v.floor || v.mode === 'agent').map((a) => a.id)];
+  const list = ['manager', ...hqAgents.filter((a) => v.mode !== 'floor' || a.floor === v.floor).map((a) => a.id)];
   const cur = v.mode === 'agent' ? list.indexOf(v.id) : -1;
   const next = list[(cur + dir + list.length) % list.length];
   hq.focusAgent(next);
@@ -398,7 +436,7 @@ document.addEventListener('keydown', (e) => {
   if (t.closest('[data-scroll-key]') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
   if (!hq || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || document.querySelector('dialog[open]')) return;
   if (e.key === '0' || e.key === 'Escape') hq.overview();
-  else if (e.key >= '1' && e.key <= '3') hq.focusFloor((Number(e.key) - 1) as FloorIndex);
+  else if (floorByKey(e.key.toLowerCase())) hq.focusFloor(floorByKey(e.key.toLowerCase())!);
   else if (e.key === 'ArrowRight') cycleAgent(1);
   else if (e.key === 'ArrowLeft') cycleAgent(-1);
   else if (e.key.toLowerCase() === 'f') $<HTMLInputElement>('#follow').click();
@@ -422,11 +460,22 @@ function renderOfficeView() {
   const pr = progress.find((p) => p.mission.id === currentMission);
   const tasks = pr?.tasks ?? [];
   const m = pr?.mission;
+  // The building: one floor per project (or per AI), agents seated where their real work is, free ones in the Térreo.
+  const allTasks = progress.flatMap((p) => p.tasks);
+  const pending: Record<string, string[]> = {};
+  for (const p of pendingProps) if (currentMission) pending[p.fromAgentId] = [currentMission];
+  plan = planBuilding({ mode: floorMode, missions, tasks: allTasks, agents, pending });
+  hq?.setBuilding(plan.floors);
+  renderFloorNav();
+  const now = Date.now();
   hqAgents = agents.map((a) => {
-    const [state, bubble] = agentState(a, tasks);
+    const home = homeMission(a.id, allTasks, now, pending[a.id]);
+    const seat = plan.seat[a.id] ?? 'terreo';
+    const [state, bubble] = home && seat !== 'terreo' ? agentState(a, progress.find((p) => p.mission.id === home)?.tasks ?? [], home) : agentState(a, [], home ?? '');
     const mt = metrics.find((x) => x.agentId === a.id);
-    return { id: a.id, name: a.name, role: a.role, color: a.color, look: lookFor(a), state, bubble, simulated: a.provider === 'simulated' || !!mt?.simulated, floor: floorOf(a), deskClicks: mt?.deskActions ?? 0 };
+    return { id: a.id, name: a.name, role: a.role, color: a.color, look: lookFor(a), state, bubble, simulated: a.provider === 'simulated' || !!mt?.simulated, floor: seat, deskClicks: mt?.deskActions ?? 0 };
   });
+  $('#hq-status').textContent = statusLine(plan, Object.fromEntries(hqAgents.map((a) => [a.id, a.state])));
   followTick(hqAgents);
   const simCount = hqAgents.filter((a) => a.simulated).length;
   $('#hq-sim').textContent = simCount ? `SIMULAÇÃO · ${simCount} agente(s) rodam o roteiro de teste, sem IA` + (m?.plan?.simulated ? ' · plano por regras' : '') : m?.plan?.simulated ? 'SIMULAÇÃO · plano por regras, sem IA' : '';
@@ -443,6 +492,11 @@ function renderOfficeView() {
         bubble: pendingProps.length ? `${pendingProps.length} decisão(ões) pendente(s)` : m.status === 'running' ? `coordenando ${tasks.length} tarefas` : m.status === 'done' ? 'relatório pronto' : m.status === 'failed' ? 'preciso da sua decisão' : undefined,
       };
   hq?.update({ ...mgr, board: [...mgr.board, m ? `${tasks.length} tarefas · ${new Set(tasks.map((t) => t.agentId)).size} responsáveis` : ''].filter(Boolean) }, hqAgents);
+}
+
+function seatLabel(agentId: string) {
+  const f = plan.floors.find((x) => x.key === (plan.seat[agentId] ?? 'terreo'));
+  return !f || f.kind === 'terreo' ? 'no Térreo (livre)' : `andar ${f.short} · ${f.name}`;
 }
 
 function colorPatch(p: string) {
@@ -519,7 +573,7 @@ async function openAgent(id?: string) {
   const deliveries = hist.filter((h) => h.result);
   const pane = $('#side-agent');
   pane.innerHTML = `<form id="agent-form" class="agent-panel">
-    <div class="agent-head">${a ? `<span class="dot-c" data-bg="${esc(a.color)}"></span>` : ''}<div><h3>${a ? esc(a.name) : 'Novo subagente'}</h3><div class="note">${a ? `${esc(a.role)} · andar ${esc(FLOORS[floorOf(a)].name)}` : 'contratar para a sede'}</div></div>
+    <div class="agent-head">${a ? `<span class="dot-c" data-bg="${esc(a.color)}"></span>` : ''}<div><h3>${a ? esc(a.name) : 'Novo subagente'}</h3><div class="note">${a ? `${esc(a.role)} · ${esc(seatLabel(a.id))}` : 'contratar para a sede'}</div></div>
       ${a ? '<button type="button" class="small" id="btn-desk">Ver mesa</button>' : ''}<button type="button" class="small" id="btn-close-agent">Fechar</button></div>
     ${a ? '<div id="agent-live"></div>' : ''}
     ${a ? `<h4>Entregas</h4>${
@@ -661,6 +715,7 @@ window.__jl = {
   flying: () => hq?.isFlying() ?? false,
   screenOf: (id: string) => hq?.screenOf(id),
   agents: () => hqAgents.map((a) => ({ id: a.id, name: a.name, state: a.state, floor: a.floor, simulated: a.simulated, bubble: a.bubble })),
+  floors: () => plan.floors.map((f) => ({ key: f.key, short: f.short, name: f.name, kind: f.kind, level: f.level })),
   panel: () => ({ agent: panelAgent, visible: $('#side-agent').classList.contains('on'), text: $('#side-agent').innerText.slice(0, 600) }),
   record: async (ms: number) => {
     const blob = await hq!.record(ms);

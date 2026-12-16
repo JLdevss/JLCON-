@@ -33,17 +33,16 @@
      <div class="workspace">
       <div class="office-wrap">
         <div class="office-legend">
-          <nav class="floor-nav" aria-label="Câmera da sede">
-            <button data-view="overview" class="on" title="Tecla 0 ou Esc">Visão geral</button>
-            <button data-view="0" title="Tecla 1">1 · Direção</button>
-            <button data-view="1" title="Tecla 2">2 · Engenharia</button>
-            <button data-view="2" title="Tecla 3">3 · Operações/QA</button>
+          <nav class="floor-nav" id="floor-nav" aria-label="Andares da sede">
+            <button data-view="overview" class="on" title="Tecla 0 ou Esc">Prédio — todos os andares</button>
           </nav>
+          <label class="floor-mode" title="Como o prédio se divide">andares <select id="floor-mode"><option value="projeto">um por projeto</option><option value="ia">um por IA</option></select></label>
           <label class="follow" title="Tecla F"><input type="checkbox" id="follow"> acompanhar quem pegou cada tarefa</label>
         </div>
         <div id="hq" class="hq">
           <div class="hq-legend"><span><i class="lg-wait"></i>aguardando</span><span><i class="lg-work"></i>trabalhando</span><span><i class="lg-review"></i>revisando</span><span><i class="lg-stuck"></i>bloqueado</span><span><i class="lg-done"></i>concluído</span><span><i class="lg-idle"></i>livre</span></div>
-          <div class="hq-hint">arrastar: girar · botão direito ou Shift: mover · roda/pinça: zoom · 1–3 andares · 0/Esc visão geral · ←/→ próximo agente</div>
+          <div class="hq-hint">arrastar: girar · botão direito ou Shift: mover · roda/pinça: zoom · 1–9 andares · T térreo · D direção · 0/Esc prédio todo · ←/→ próximo agente</div>
+          <div id="hq-status" class="hq-status" role="status" aria-live="polite"></div>
           <div id="hq-sim" class="hq-sim"></div>
         </div>
       </div>
