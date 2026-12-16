@@ -6,7 +6,7 @@ import { Store, newId, now, redact } from './store.js';
 import { assertVerificationCommand, verificationSpec } from '../adapters/verification.js';
 import { assertCan, TokenRegistry, PermissionError } from './permissions.js';
 import type { AgentLook, AgentProfile, AgentTool, DeskGrant, Mission, MissionLimits, Principal, ProviderId, ScriptStep, Session, Task, TaskResult } from './types.js';
-import { ALL_AGENT_TOOLS } from './types.js';
+import { ALL_AGENT_TOOLS, SPAWN_DEFAULT_LIMIT } from './types.js';
 import type { Adapter } from '../adapters/types.js';
 import { addWorktree, applyBranch, branchDiff, commitWorktree, createDisposableRepo, headOf, mergeInto, predictConflicts } from '../git/workspace.js';
 import { lastRuntimeError } from '../adapters/detect.js';
@@ -172,10 +172,34 @@ export class Service {
     if (!/^ai:[a-z]+$/.test(name)) throw new BadRequest('identidade inválida');
     const token = 'jlc_' + crypto.randomBytes(24).toString('hex');
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    this.state.clients = [...(this.state.clients ?? []).filter((c) => c.provider !== provider), { provider, name, tokenHash, createdAt: now() }];
+    // A new token never resets the ceiling the owner set for this AI.
+    const tools = (this.state.clients ?? []).find((c) => c.provider === provider)?.tools;
+    this.state.clients = [...(this.state.clients ?? []).filter((c) => c.provider !== provider), { provider, name, tokenHash, createdAt: now(), ...(tools ? { tools } : {}) }];
     this.store.save();
     this.store.emit({ kind: 'permission', action: 'client_connected', measured: true, data: { provider, name, by: p.name } });
     return token;
+  }
+
+  /** Owner only: the most this AI CLI may hand to the agents it creates (null = everything, the default).
+   *  Narrowing also narrows what it already created, and their sub-agents. */
+  setClientTools(p: Principal, provider: string, tools: string[] | null) {
+    assertCan(p, 'settings');
+    const c = (this.state.clients ?? []).find((x) => x.provider === provider);
+    if (!c) throw new NotFound(`nenhuma IA conectada como ${provider}`);
+    c.tools = tools === null ? undefined : this.validTools(tools);
+    if (c.tools) {
+      const ceiling = c.tools;
+      for (const a of this.state.agents.filter((x) => x.createdBy === c.name)) this.narrow(a, a.tools.filter((t) => ceiling.includes(t)), a.provider, p.name);
+    }
+    this.store.save();
+    this.store.emit({ kind: 'permission', action: 'client_tools', measured: true, data: { provider, name: c.name, tools: c.tools ?? 'todas', by: p.name } });
+    return { provider, name: c.name, tools: c.tools ?? null };
+  }
+
+  listClients(p: Principal) {
+    assertCan(p, 'read');
+    if (p.role === 'agent') throw new PermissionError('global integration settings are outside the mission');
+    return (this.state.clients ?? []).map((c) => ({ provider: c.provider, name: c.name, createdAt: c.createdAt, tools: c.tools ?? null }));
   }
 
   revokeClient(p: Principal, provider: string) {
@@ -237,7 +261,7 @@ export class Service {
   listAgents(p: Principal, floor?: string): AgentProfile[] {
     const scope = this.readScope(p);
     const members = scope ? new Set(this.state.tasks.filter((t) => t.missionId === scope).map((t) => t.agentId)) : undefined;
-    return this.state.agents.filter((a) => (!floor || a.floor === floor) && (!members || members.has(a.id) || a.id === p.agentId));
+    return this.state.agents.filter((a) => (!floor || a.floor === floor) && (!members || members.has(a.id) || a.id === p.agentId || a.spawnedInMission === scope));
   }
 
   readAgent(p: Principal, id: string): AgentProfile {
@@ -255,12 +279,79 @@ export class Service {
     return [...floors.values()];
   }
 
+  /** The most an agent created or edited by `p` may hold. Owner and the local CLI: everything. An AI CLI
+   *  connected through "Conectar MCP": what the owner allowed it (everything until narrowed). A live agent: its own tools. */
+  toolCeiling(p: Principal): AgentTool[] {
+    if (p.role === 'agent') return [...this.agent(p.agentId!).tools];
+    if (p.role === 'operator' && p.bound) {
+      const c = (this.state.clients ?? []).find((x) => x.name === p.name);
+      if (c?.tools) return [...c.tools];
+    }
+    return [...ALL_AGENT_TOOLS];
+  }
+
+  /** Who creates can't hand out what it doesn't hold. Removing tools is always allowed. */
+  private assertNoWidening(p: Principal, next: AgentTool[], current: AgentTool[] = []) {
+    const ceiling = this.toolCeiling(p);
+    const extra = next.filter((t) => !current.includes(t) && !ceiling.includes(t));
+    if (extra.length) throw new PermissionError(`${p.name} não pode dar ferramentas que não tem: ${extra.join(', ')}`);
+  }
+
+  /** A sub-agent never holds more than its parent and always runs on the parent's provider (same vault access). */
+  private assertWithinParent(a: Pick<AgentProfile, 'parentAgentId'>, tools: AgentTool[], provider: ProviderId) {
+    const parent = a.parentAgentId ? this.state.agents.find((x) => x.id === a.parentAgentId) : undefined;
+    if (!parent) return;
+    const extra = tools.filter((t) => !parent.tools.includes(t));
+    if (extra.length) throw new PermissionError(`subagente de ${parent.name} não pode ter o que ${parent.name} não tem: ${extra.join(', ')}`);
+    if (provider !== parent.provider) throw new PermissionError(`subagente de ${parent.name} roda no mesmo provedor que ele (${parent.provider})`);
+  }
+
+  /** A live session that may create sub-agents: it holds jlcon.spawn and its run is still current. */
+  private spawner(p: Principal): AgentProfile {
+    assertCan(p, 'agent.spawn', { missionId: p.missionId });
+    const self = this.agent(p.agentId!);
+    if (!self.tools.includes('jlcon.spawn')) throw new PermissionError(`${self.name} não tem a ferramenta jlcon.spawn`);
+    if (!this.activeSession(p)) throw new PermissionError('inactive agent session');
+    return self;
+  }
+
+  /** Apply a narrower tool set / provider and keep the whole line below within it. */
+  private narrow(a: AgentProfile, tools: AgentTool[], provider: ProviderId, by: string) {
+    if (tools.length === a.tools.length && provider === a.provider) return;
+    a.tools = tools;
+    a.provider = provider;
+    a.updatedAt = now();
+    this.store.emit({ kind: 'agent', action: 'narrowed', agentId: a.id, measured: true, data: { tools, provider, by } });
+    this.cascade(a, by);
+  }
+
+  private cascade(parent: AgentProfile, by: string) {
+    for (const child of this.state.agents.filter((c) => c.parentAgentId === parent.id)) {
+      this.narrow(child, child.tools.filter((t) => parent.tools.includes(t)), parent.provider, by);
+    }
+  }
+
   createAgent(p: Principal, input: Partial<AgentProfile> & { name: string; role: string }): AgentProfile {
-    assertCan(p, 'agent.create');
+    // An agent session creates its own sub-agents (jlcon.spawn); everyone else needs agent.create.
+    const parent = p.role === 'agent' ? this.spawner(p) : (assertCan(p, 'agent.create'), undefined);
     if (!input.name?.trim()) throw new BadRequest('name required');
     if (this.state.agents.some((a) => a.name.toLowerCase() === input.name.trim().toLowerCase())) throw new BadRequest(`agent "${input.name}" already exists`);
-    const tools = this.validTools(input.tools ?? ['fs.write', 'shell', 'jlcon.read']);
-    this.assertProvider(input.provider);
+    let depth: number | undefined;
+    if (parent) {
+      if (input.provider !== undefined && input.provider !== parent.provider) throw new PermissionError(`${parent.name} só cria subagentes no próprio provedor (${parent.provider})`);
+      const m = this.mission(p.missionId!);
+      depth = (parent.spawnDepth ?? 0) + 1;
+      if (depth > m.limits.maxDelegationDepth) throw new BadRequest(`criação em cadeia ${depth} passa do limite ${m.limits.maxDelegationDepth} da missão`);
+      const cap = m.limits.maxSpawnedAgents ?? SPAWN_DEFAULT_LIMIT;
+      if (this.state.agents.filter((a) => a.spawnedInMission === m.id).length >= cap) throw new BadRequest(`a missão já criou ${cap} agentes (limite)`);
+    }
+    // Default: least privilege. A sub-agent gets its parent's work tools, never spawn or desktop requests by default.
+    const ceiling = this.toolCeiling(p);
+    const fallback: AgentTool[] = parent ? parent.tools.filter((t) => t !== 'jlcon.spawn' && t !== 'desk.request') : (['fs.write', 'shell', 'jlcon.read'] as AgentTool[]).filter((t) => ceiling.includes(t));
+    const tools = this.validTools(input.tools ?? fallback);
+    this.assertNoWidening(p, tools);
+    const provider = parent ? parent.provider : (input.provider ?? 'codex-cli');
+    this.assertProvider(parent ? undefined : input.provider); // a parent's provider was checked when it was created
     const a: AgentProfile = {
       id: newId('ag'),
       name: input.name.trim(),
@@ -268,23 +359,26 @@ export class Service {
       description: input.description ?? '',
       story: input.story ?? '',
       avatar: input.avatar ?? input.name.trim().slice(0, 2).toUpperCase(),
-      color: input.color && /^#[0-9a-f]{6}$/i.test(input.color) ? input.color : COLORS[this.state.agents.length % COLORS.length],
-      provider: input.provider ?? 'codex-cli',
-      model: input.model,
+      color: input.color && /^#[0-9a-f]{6}$/i.test(input.color) ? input.color : parent?.color ?? COLORS[this.state.agents.length % COLORS.length],
+      provider,
+      model: input.model ?? parent?.model,
       look: input.look ? sanitizeLook(input.look) : undefined,
       tools,
-      floor: input.floor ?? 'Térreo',
+      floor: parent ? parent.floor : (input.floor ?? 'Térreo'),
       createdBy: p.role === 'agent' ? `agent:${p.agentId}` : p.name,
       createdAt: now(),
       updatedAt: now(),
+      ...(parent ? { parentAgentId: parent.id, spawnedInMission: p.missionId, spawnDepth: depth } : {}),
     };
+    this.assertWithinParent(a, a.tools, a.provider);
     this.state.agents.push(a);
     this.store.save();
-    this.store.emit({ kind: 'agent', action: 'created', agentId: a.id, measured: true, data: { name: a.name, role: a.role, by: a.createdBy } });
+    this.store.emit({ kind: 'agent', action: 'created', agentId: a.id, missionId: a.spawnedInMission, measured: true, data: { name: a.name, role: a.role, by: a.createdBy, tools: a.tools, provider: a.provider, parentAgentId: a.parentAgentId } });
     return a;
   }
 
   private validTools(tools: string[]): AgentTool[] {
+    if (!Array.isArray(tools)) throw new BadRequest('tools must be a list');
     for (const t of tools) if (!ALL_AGENT_TOOLS.includes(t as AgentTool)) throw new BadRequest(`unknown tool ${t}`);
     return [...new Set(tools)] as AgentTool[];
   }
@@ -292,19 +386,31 @@ export class Service {
   updateAgent(p: Principal, id: string, patch: Partial<AgentProfile>): AgentProfile {
     const a = this.agent(id);
     const permissionBearing = patch.tools !== undefined || patch.provider !== undefined || patch.model !== undefined;
-    assertCan(p, permissionBearing ? 'agent.edit.tools' : 'agent.edit');
+    if (p.role === 'agent') {
+      // No agent edits itself; a live session with jlcon.spawn may edit only the sub-agents it created.
+      if (a.id === p.agentId) throw new PermissionError(`agent "${p.name}" may not edit itself: nenhum agente edita o próprio perfil nem amplia as próprias permissões`);
+      const self = this.spawner(p);
+      if (a.parentAgentId !== self.id) throw new PermissionError('um agente só edita os subagentes que ele mesmo criou');
+    } else assertCan(p, permissionBearing ? 'agent.edit.tools' : 'agent.edit');
     this.assertProvider(patch.provider);
     // Agents created by an AI identity belong to it: another AI (or a header-labelled operator) can't edit them.
     if (p.role === 'operator' && a.createdBy.startsWith('ai:') && a.createdBy !== p.name) throw new PermissionError(`o agente "${a.name}" pertence a ${a.createdBy}; só ele ou o dono podem editá-lo`);
-    const editable: (keyof AgentProfile)[] = ['name', 'role', 'description', 'story', 'avatar', 'color', 'floor', 'provider', 'model', 'tools', 'look'];
+    if (patch.color !== undefined && !/^#[0-9a-f]{6}$/i.test(String(patch.color))) throw new BadRequest('color must be #rrggbb');
+    // Validate every permission-bearing change before writing anything.
+    const tools = patch.tools !== undefined ? this.validTools(patch.tools as string[]) : a.tools;
+    const provider = (patch.provider ?? a.provider) as ProviderId;
+    if (patch.tools !== undefined) this.assertNoWidening(p, tools, a.tools);
+    this.assertWithinParent(a, tools, provider);
+    const editable: (keyof AgentProfile)[] = ['name', 'role', 'description', 'story', 'avatar', 'color', 'floor', 'model', 'look'];
     for (const k of editable) {
       if (patch[k] === undefined) continue;
-      if (k === 'tools') a.tools = this.validTools(patch.tools as string[]);
-      else if (k === 'color' && !/^#[0-9a-f]{6}$/i.test(String(patch.color))) throw new BadRequest('color must be #rrggbb');
-      else if (k === 'look') a.look = sanitizeLook(patch.look);
+      if (k === 'look') a.look = sanitizeLook(patch.look);
       else (a as unknown as Record<string, unknown>)[k] = patch[k];
     }
+    a.tools = tools;
+    a.provider = provider;
     a.updatedAt = now();
+    this.cascade(a, p.name); // narrowing a parent narrows its sub-agents; they follow its provider
     this.store.save();
     this.store.emit({ kind: 'agent', action: 'updated', agentId: a.id, measured: true, data: { fields: Object.keys(patch), by: p.name } });
     return a;
@@ -426,7 +532,8 @@ export class Service {
       if (!self.tools.includes('jlcon.delegate')) throw new PermissionError(`${self.name} has no jlcon.delegate tool`);
       if (p.sessionId && !this.activeSession(p)) throw new PermissionError('inactive agent session');
       if (input.script !== undefined) throw new PermissionError('agents cannot delegate executable scripts');
-      if (!this.state.tasks.some((t) => t.missionId === m.id && t.agentId === agent.id)) throw new PermissionError('delegate must be a member of the mission');
+      const ownSubAgent = agent.parentAgentId === self.id && agent.spawnedInMission === m.id;
+      if (!ownSubAgent && !this.state.tasks.some((t) => t.missionId === m.id && t.agentId === agent.id)) throw new PermissionError('delegate must be a member of the mission');
       parentTaskId = p.taskId;
     }
     if (parentTaskId) {
@@ -702,6 +809,9 @@ export class Service {
       t.prompt,
       'Trabalhe apenas dentro do diretório atual (sua cópia de trabalho). Não publique nada, não envie mensagens, não faça transações.',
       a.tools.includes('jlcon.delegate') ? 'Se precisar dividir o trabalho, use a ferramenta MCP jlcon (assign_task) dentro dos limites da missão.' : '',
+      a.tools.includes('jlcon.spawn')
+        ? `Você pode criar seus próprios subagentes com a ferramenta MCP jlcon (create_agent): eles rodam no seu provedor (${a.provider}) e só recebem ferramentas que você tem (${a.tools.join(', ')}). Depois passe trabalho a eles com assign_task.`
+        : '',
       'Ao terminar, responda com um resumo curto do que entregou.',
     ]
       .filter(Boolean)

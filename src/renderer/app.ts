@@ -478,6 +478,7 @@ const TOOLS: [string, string][] = [
   ['shell', 'rodar comandos (sandbox do provedor)'],
   ['jlcon.read', 'ler progresso da missão'],
   ['jlcon.delegate', 'abrir subtarefas'],
+  ['jlcon.spawn', 'criar os próprios subagentes (nunca com mais do que tem)'],
   ['desk.request', 'pedir controle do desktop'],
 ];
 
@@ -549,7 +550,7 @@ async function openAgent(id?: string) {
     <label>Ferramentas permitidas</label><div class="tools">${TOOLS.map(([t, d]) => `<label title="${d}"><input type="checkbox" name="tool" value="${t}" ${a?.tools.includes(t as never) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
     <p class="note">Controle do desktop nunca vem de uma ferramenta: cada uso exige sua autorização por missão e por janela.</p></details>
     <div class="actions"><button class="primary" id="save" type="submit">Salvar</button></div></details>
-    ${a ? `<p class="note">Criado por ${esc(a.createdBy)} em ${esc(a.createdAt.slice(0, 16).replace('T', ' '))}</p>` : ''}
+    ${a ? `<p class="note">${a.parentAgentId ? `Subagente criado por ${esc(agents.find((x) => x.id === a.parentAgentId)?.name ?? a.createdBy)}: nunca recebe mais ferramentas que ele` : `Criado por ${esc(a.createdBy)}`} em ${esc(a.createdAt.slice(0, 16).replace('T', ' '))}</p>` : ''}
   </form>`;
   paint(pane);
   await renderAgentLive();

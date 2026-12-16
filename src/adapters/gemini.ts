@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { redact } from '../core/store.js';
 import { workspaceFile } from '../git/workspace-path.js';
 import type { Adapter, AdapterEvent, RunContext, RunOutcome } from './types.js';
+import { jlconMcpToolNames } from './types.js';
 import { runJsonl } from './process.js';
 import { locateGemini } from './locate.js';
 
@@ -106,11 +107,7 @@ export const geminiAdapter: Adapter = {
     if (hasSystemPolicies()) return fail('Há políticas de sistema do Gemini. A JL CON não pode garantir a lista de ferramentas nesta instalação.');
     if (['.gemini', '.env'].some((name) => fs.existsSync(path.join(ctx.workdir, name))))
       return fail('Remova configurações locais do Gemini ou .env da cópia antes de executar a sessão.');
-    const mcpTools = key && ctx.jlconMcp ? [
-      ...(ctx.agent.tools.includes('jlcon.read') ? ['whoami', 'get_progress', 'get_metrics', 'get_events', 'read_delivery'] : []),
-      ...(ctx.agent.tools.includes('jlcon.delegate') ? ['assign_task'] : []),
-      ...(ctx.agent.tools.includes('desk.request') ? ['request_desktop_access', 'desktop_click'] : []),
-    ] : [];
+    const mcpTools = key && ctx.jlconMcp ? jlconMcpToolNames(ctx.agent.tools) : [];
     const files = key && write ? ['read_file', 'list_directory', 'glob', 'grep_search', 'write_file', 'replace'] : [];
     const parent = fs.realpathSync(path.dirname(ctx.workdir));
     const tmp = fs.mkdtempSync(path.join(parent, '.jlcon-gemini-'));

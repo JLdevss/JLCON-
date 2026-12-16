@@ -9,7 +9,8 @@ import type { Principal } from './types.js';
  * operator — `jlcon` CLI and MCP clients (Codex, Claude Code, …) acting for the user.
  *            Can manage agents/missions/tasks and *request* desktop access, never approve it.
  * agent    — a running agent session scoped to its mission, agent, task and session.
- *            Can read its mission and open subtasks within the configured limits. Nothing else.
+ *            Can read its mission and open subtasks within the configured limits. With the jlcon.spawn tool it
+ *            can create and edit its OWN sub-agents (same provider, tools ⊆ its own). Never itself, never more.
  */
 export type Action =
   | 'read'
@@ -20,6 +21,7 @@ export type Action =
   | 'mission.control'
   | 'task.assign'
   | 'task.delegate'
+  | 'agent.spawn' // a live agent session creating/editing its own sub-agents (bounded by its own tools)
   | 'desk.request'
   | 'desk.decide'
   | 'desk.act'
@@ -29,7 +31,7 @@ export type Action =
 const MATRIX: Record<Principal['role'], Set<Action>> = {
   owner: new Set<Action>(['read', 'agent.create', 'agent.edit', 'agent.edit.tools', 'mission.create', 'mission.control', 'task.assign', 'task.delegate', 'desk.request', 'desk.decide', 'secrets', 'settings']),
   operator: new Set<Action>(['read', 'agent.create', 'agent.edit', 'agent.edit.tools', 'mission.create', 'mission.control', 'task.assign', 'task.delegate', 'desk.request']),
-  agent: new Set<Action>(['read', 'task.delegate', 'desk.request', 'desk.act']),
+  agent: new Set<Action>(['read', 'task.delegate', 'agent.spawn', 'desk.request', 'desk.act']),
 };
 
 export class PermissionError extends Error {

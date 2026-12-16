@@ -20,9 +20,10 @@ export type AgentTool =
   | 'shell' // run commands inside its sandbox (provider-enforced)
   | 'jlcon.delegate' // open subtasks inside its mission (scoped token)
   | 'jlcon.read' // read mission progress
+  | 'jlcon.spawn' // create its own sub-agents (same provider, never more tools than it has)
   | 'desk.request'; // ask the human for desktop control (never grants itself)
 
-export const ALL_AGENT_TOOLS: AgentTool[] = ['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request'];
+export const ALL_AGENT_TOOLS: AgentTool[] = ['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'jlcon.spawn', 'desk.request'];
 
 /** Visual identity in the office (fiction, editable). Never derived from or mixed with measured activity. */
 export interface AgentLook {
@@ -47,9 +48,15 @@ export interface AgentProfile {
   model?: string;
   tools: AgentTool[];
   floor: string; // equipe / andar
-  createdBy: string; // 'ui' | 'cli:<who>' | 'mcp:<client>' | 'agent:<id>'
+  createdBy: string; // 'ui' | 'cli:<who>' | 'mcp:<client>' | 'ai:<cli>' | 'agent:<id>'
   createdAt: string;
   updatedAt: string;
+  /** Set when another agent created this one: its tools stay a subset of the parent's, its provider is the parent's. */
+  parentAgentId?: string;
+  /** Mission whose live session created this agent (agents see and delegate to their own sub-agents there). */
+  spawnedInMission?: string;
+  /** 1 = created by an agent, 2 = by a sub-agent, … (bounded by the mission's maxDelegationDepth). */
+  spawnDepth?: number;
 }
 
 export type MissionStatus = 'draft' | 'running' | 'paused' | 'cancelled' | 'done' | 'failed';
@@ -58,7 +65,11 @@ export interface MissionLimits {
   maxParallelSessions: number; // configurable; tasks beyond this wait in the queue
   maxTasks: number; // usage ceiling incl. subtasks
   maxDelegationDepth: number;
+  /** How many agents the sessions of this mission may create (default SPAWN_DEFAULT_LIMIT). */
+  maxSpawnedAgents?: number;
 }
+
+export const SPAWN_DEFAULT_LIMIT = 4;
 
 export interface Mission {
   id: string;
@@ -247,7 +258,7 @@ export interface State {
     autoApprove?: { enabled: boolean; by?: string; since?: string };
   };
   /** AI CLIs connected through "Conectar MCP": one operator identity each (only the token hash is kept). */
-  clients?: { provider: string; name: string; tokenHash: string; createdAt: string; auto?: boolean; backup?: string }[];
+  clients?: { provider: string; name: string; tokenHash: string; createdAt: string; auto?: boolean; backup?: string; tools?: AgentTool[] }[];
 }
 
 export type Role = 'owner' | 'operator' | 'agent';

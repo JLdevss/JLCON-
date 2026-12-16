@@ -1,4 +1,14 @@
-import type { AgentProfile, JlEvent, ProviderId, Task } from '../core/types.js';
+import type { AgentProfile, AgentTool, JlEvent, ProviderId, Task } from '../core/types.js';
+
+/** JL CON MCP tools a session may call, derived only from the agent's own tools. The daemon checks every call again. */
+export function jlconMcpToolNames(tools: AgentTool[]): string[] {
+  return [
+    ...(tools.includes('jlcon.read') ? ['whoami', 'get_progress', 'get_metrics', 'get_events', 'read_delivery'] : []),
+    ...(tools.includes('jlcon.delegate') ? ['assign_task'] : []),
+    ...(tools.includes('jlcon.spawn') ? ['create_agent', 'edit_agent', 'list_agents', 'get_agent'] : []),
+    ...(tools.includes('desk.request') ? ['request_desktop_access', 'desktop_click'] : []),
+  ];
+}
 
 export type AdapterEvent = Pick<JlEvent, 'kind' | 'action' | 'data'> & { measured?: boolean };
 

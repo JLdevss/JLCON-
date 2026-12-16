@@ -36,6 +36,8 @@ export function makeRpc(svc: Service, mgr?: Manager, opts: { mcpEnv?: Record<str
     getAgent: (p, a) => svc.readAgent(p, a.id),
     createAgent: (p, a) => svc.createAgent(p, a as never),
     updateAgent: (p, a) => svc.updateAgent(p, a.id, a.patch ?? {}),
+    listClients: (p) => svc.listClients(p),
+    setClientTools: (p, a) => svc.setClientTools(p, a.provider, Array.isArray(a.tools) ? a.tools : null),
     agentHistory: (p, a) => {
       const scope = svc.readScope(p, a.missionId);
       const ag = svc.readAgent(p, a.id);

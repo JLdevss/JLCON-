@@ -4,6 +4,7 @@ import { TEXT_PROVIDERS, providerNames } from '../core/providers.js';
 import type { ProviderId } from '../core/types.js';
 export type VaultBridge = {set(name:string,value:string):Promise<boolean>;has(name:string):Promise<boolean>;delete(name:string):Promise<boolean>};
 type Rpc = <T=unknown>(method: string, params?: unknown)=>Promise<T>;
+const CEILING_TOOLS=['fs.write','shell','jlcon.read','jlcon.delegate','jlcon.spawn','desk.request'];
 type Mcp = {provider:ProviderId; installed:boolean; managed:boolean; connected:boolean|'unknown';addPreview:string; removePreview:string};
 const el = <T extends HTMLElement=HTMLElement>(selector:string) => document.querySelector<T>(selector)!;
 const esc = (s:unknown) => String(s??'').replace(/[&<>"']/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]!);
@@ -158,11 +159,23 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
   const mcp=async()=>{
     el('#i-servers').textContent='Consultando as CLIs…';
     const data=await rpc<Mcp[]>('mcpStatus');
+    const clients=await rpc<{provider:string;tools:string[]|null}[]>('listClients').catch(()=>[]);
+    // Teto por IA: o que os agentes criados por ela podem receber. Ela nunca dá mais do que isso.
+    const ceiling=(pv:string)=>{
+      const c=clients.find(x=>x.provider===pv); if(!c)return '';
+      const has=(t:string)=>!c.tools||c.tools.includes(t);
+      return `<details><summary>Ferramentas que os agentes desta IA podem receber</summary><div class="tools">${CEILING_TOOLS.map(t=>`<label><input type="checkbox" data-ceil="${pv}" value="${t}" ${has(t)?'checked':''}> ${t}</label>`).join('')}</div><button class="small" data-ceil-save="${pv}">Salvar teto</button></details>`;
+    };
     el('#i-servers').innerHTML=data.filter(s=>s.installed).map(s=>{
       const can=s.managed||s.connected===false;
       return `<article class="i-tool"><b>${esc(providerNames[s.provider])}</b> · ${s.connected==='unknown'?'Status desconhecido':s.connected?s.managed?'Registrada':'Registro externo preservado':'Sem registro'}
-      ${can?`<details><summary>Ver comando</summary><code>${esc(s.managed?s.removePreview:s.addPreview)}</code></details><button class="small" data-link="${s.provider}">${s.managed?'Revogar acesso':'Conectar MCP'}</button>`:''}</article>`;
+      ${can?`<details><summary>Ver comando</summary><code>${esc(s.managed?s.removePreview:s.addPreview)}</code></details><button class="small" data-link="${s.provider}">${s.managed?'Revogar acesso':'Conectar MCP'}</button>`:''}${s.managed?ceiling(s.provider):''}</article>`;
     }).join('')||'Nenhuma CLI compatível encontrada.';
+    target.querySelectorAll<HTMLButtonElement>('[data-ceil-save]').forEach(b=>b.onclick=async()=>{
+      const pv=b.dataset.ceilSave!;
+      const tools=[...target.querySelectorAll<HTMLInputElement>(`[data-ceil="${pv}"]`)].filter(i=>i.checked).map(i=>i.value);
+      try{ await rpc('setClientTools',{provider:pv,tools:tools.length===CEILING_TOOLS.length?null:tools}); notify('Teto salvo. Agentes já criados por esta IA foram ajustados.'); }catch(e){ notify((e as Error).message); }
+    });
     target.querySelectorAll<HTMLButtonElement>('[data-link]').forEach(b=>b.onclick=async()=>{
       const row=data.find(s=>s.provider===b.dataset.link)!;
       if(!confirm((row.managed?'Revogar o acesso da CLI à JL CON?':'Registrar a JL CON na configuração desta CLI? Ela poderá criar agentes, ler entregas e iniciar missões que usam sua cota.')+'\n\n'+(row.managed?row.removePreview:row.addPreview)))return;

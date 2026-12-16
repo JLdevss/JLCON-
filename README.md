@@ -48,6 +48,15 @@ Continua proibido mesmo ligado: publicar, enviar mensagens, fazer transações, 
 
 **Modo navegador** (`npm run web`): o daemon serve a interface em `http://127.0.0.1:<porta>/ui/`. O link impresso é de uso único (5 min) e troca por um cookie HttpOnly/SameSite=Strict; a API só aceita a página dessa mesma origem e Host. As permissões são as mesmas do app. Não rode o app e o modo web ao mesmo tempo (o modo web recusa se já houver daemon).
 
+### Cada IA cria os próprios agentes
+
+Regra fixa: **um agente criado nunca recebe mais permissões que quem o criou, e nenhum agente amplia as próprias permissões.** Vale para todos, inclusive o dono.
+
+- **Agente em sessão** (Claude, Codex e Gemini com chave, pela ferramenta MCP `create_agent`): precisa da ferramenta `jlcon.spawn`. O subagente nasce no **mesmo provedor** e na mesma equipe de quem criou, só com ferramentas que o criador tem (padrão: as de trabalho, sem `jlcon.spawn` nem `desk.request`). Ele aparece na sede como personagem e recebe trabalho por `assign_task`. Limites por missão: `maxSpawnedAgents` (padrão 4) e profundidade até `maxDelegationDepth`.
+- **Nenhum agente edita a si mesmo.** Um agente só edita os subagentes que criou, sem passar das próprias ferramentas. Tirar ferramentas de um agente tira também dos subagentes dele, em cadeia; o provedor acompanha o do criador.
+- **IA conectada por "Conectar MCP"** (`ai:claude`, `ai:codex`, `ai:gemini`): o dono define em Integrações o teto de ferramentas que os agentes de cada IA podem receber (padrão: todas). Baixar o teto ajusta na hora os agentes que ela já criou.
+- Hermes e Grok rodam só em texto, sem MCP: os agentes deles são criados pelo dono ou por outra IA.
+
 ### Gerente Geral — a porta de entrada
 
 No topo do app há um único chat. Você escreve a missão em linguagem natural; o Gerente Geral:

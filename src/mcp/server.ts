@@ -25,7 +25,7 @@ const REAL = ['codex-cli', 'claude-code', 'hermes', 'gemini-cli', 'grok-build', 
 // The scripted test provider is offered only in test runs (JLCON_ALLOW_SIMULATED=1), never to a normal AI client.
 const TEST = process.env.JLCON_ALLOW_SIMULATED === '1';
 const providers = TEST ? z.enum([...REAL, 'simulated']) : z.enum(REAL);
-const tools = z.array(z.enum(['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request']));
+const tools = z.array(z.enum(['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'jlcon.spawn', 'desk.request']));
 
 tool(
   'send_to_manager',
@@ -44,7 +44,7 @@ tool('get_agent', 'Lê um subagente por id ou nome.', { id: z.string() }, 'getAg
 tool('agent_history', 'Histórico real de tarefas de um subagente.', { id: z.string() }, 'agentHistory');
 tool(
   'create_agent',
-  'Cria um subagente: nome, cargo, descrição, história, avatar, cor (#rrggbb), provedor/modelo e ferramentas permitidas.',
+  'Cria um subagente (aparece como personagem na sede): nome, cargo, descrição, história, avatar, cor (#rrggbb), provedor/modelo e ferramentas permitidas. Ninguém dá ferramentas que não tem: uma IA conectada fica no teto que o dono definiu; um agente em sessão (com jlcon.spawn) cria no próprio provedor e andar, só com ferramentas que ele tem, e depois pode passar tarefas ao subagente com assign_task.',
   {
     name: z.string(),
     role: z.string(),
@@ -61,7 +61,7 @@ tool(
 );
 tool(
   'edit_agent',
-  'Edita um subagente. Mudar provedor/modelo/ferramentas exige papel de operador; agentes não podem ampliar as próprias permissões.',
+  'Edita um subagente. Nenhum agente edita a si mesmo nem amplia as próprias permissões; um agente em sessão só edita os subagentes que criou, sem dar mais do que tem. Um subagente nunca passa das ferramentas de quem o criou.',
   {
     id: z.string(),
     name: z.string().optional(),

@@ -1,5 +1,6 @@
 import { redact } from '../core/store.js';
 import type { Adapter, AdapterEvent, RunContext, RunOutcome } from './types.js';
+import { jlconMcpToolNames } from './types.js';
 import { runJsonl } from './process.js';
 import { locateClaude } from './locate.js';
 
@@ -51,11 +52,7 @@ export const claudeAdapter: Adapter = {
     // Restricted file tools are confined to the worktree. The daemon runs the approved
     // verifier separately. Never add Bash or PowerShell to the restricted tool list.
     const builtin = tools.includes('fs.write') ? ['Read', 'Glob', 'Grep', 'Edit', 'Write'] : [];
-    const mcp = [
-      ...(tools.includes('jlcon.read') ? ['whoami', 'get_progress', 'get_metrics', 'get_events', 'read_delivery'] : []),
-      ...(tools.includes('jlcon.delegate') ? ['assign_task'] : []),
-      ...(tools.includes('desk.request') ? ['request_desktop_access', 'desktop_click'] : []),
-    ];
+    const mcp = jlconMcpToolNames(tools);
     const args = [...bin.prefixArgs, '-p', '--output-format', 'stream-json', '--verbose', '--restricted',
       '--strict-mcp-config', '--no-session-persistence', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
       '--tools', builtin.join(',')];
