@@ -367,7 +367,8 @@ export class Manager {
   propose(t: Task, reason: string): Proposal | undefined {
     if (this.svc.state.proposals.some((x) => x.taskId === t.id && x.status === 'pending')) return;
     const from = this.svc.agent(t.agentId);
-    const role = (t.role as RoleKey) ?? roleOf(from);
+    // A task role written by hand (or by an agent) may not be one of ROLES; fall back to the agent's role.
+    const role: RoleKey | undefined = t.role && Object.hasOwn(ROLES, t.role) ? (t.role as RoleKey) : roleOf(from);
     const req = t.requiredTools ?? [];
     // Same role, already holding every required tool. The manager never edits anyone's tools.
     const previous = this.svc.state.proposals.filter(x=>x.taskId===t.id).map(x=>x.fromAgentId);

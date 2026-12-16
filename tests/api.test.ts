@@ -73,7 +73,10 @@ describe('API adapters with mocked HTTP', () => {
     const headers = new Headers(init?.headers);
     expect(headers.get('content-type')).toBe('application/json');
     if (id === 'api-gemini') expect(headers.get('x-goog-api-key')).toBe(key);
-    else expect(headers.get('authorization')).toBe(`Bearer ${key}`);
+    else if (id === 'api-anthropic') {
+      expect(headers.get('x-api-key')).toBe(key);
+      expect(headers.get('authorization')).toBeNull();
+    } else expect(headers.get('authorization')).toBe(`Bearer ${key}`);
     if (id === 'api-anthropic') expect(headers.get('anthropic-version')).toBe('2026-10-21');
     const body = JSON.parse(String(init?.body));
     if (id !== 'api-gemini') expect(body.model).toBe(model);

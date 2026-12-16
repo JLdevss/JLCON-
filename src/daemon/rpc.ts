@@ -1,4 +1,5 @@
 import type { Service } from '../core/service.js';
+import { BadRequest } from '../core/service.js';
 import type { Manager } from '../core/manager.js';
 import type { Principal } from '../core/types.js';
 import { assertCan, PermissionError } from '../core/permissions.js';
@@ -80,7 +81,9 @@ export function makeRpc(svc: Service, mgr?: Manager, opts: { mcpEnv?: Record<str
     setAutoApprove: (p, a) => svc.setAutoApprove(p, a.enabled === true),
     setGlobalLimit: (p, a) => {
       assertCan(p, 'mission.control');
-      svc.state.settings.maxGlobalSessions = Math.max(1, Number(a.maxGlobalSessions));
+      const n = Number(a.maxGlobalSessions);
+      if (!Number.isInteger(n) || n < 1 || n > 10_000) throw new BadRequest('maxGlobalSessions must be a whole number >= 1');
+      svc.state.settings.maxGlobalSessions = n;
       svc.store.save();
       return svc.state.settings;
     },

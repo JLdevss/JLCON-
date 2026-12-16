@@ -89,6 +89,25 @@ export interface AgentMetrics {
 
 const COLORS = ['#ff7a45', '#36cfc9', '#9254de', '#fadb14', '#52c41a', '#eb2f96', '#1890ff', '#fa8c16'];
 
+const LIMIT_MIN: Record<keyof MissionLimits, number> = { maxParallelSessions: 1, maxTasks: 1, maxDelegationDepth: 0 };
+
+/** Keep only known limit keys, each a whole number within range; NaN or junk would silently disable a cap. */
+export function cleanLimits(limits: unknown): Partial<MissionLimits> {
+  const out: Partial<MissionLimits> = {};
+  if (limits === undefined || limits === null) return out;
+  if (typeof limits !== 'object' || Array.isArray(limits)) throw new BadRequest('limits must be an object');
+  for (const [k, v] of Object.entries(limits as Record<string, unknown>)) {
+    if (!(k in LIMIT_MIN)) continue;
+    const key = k as keyof MissionLimits;
+    const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < LIMIT_MIN[key] || n > 10_000) {
+      throw new BadRequest(`invalid ${key}: expected a whole number >= ${LIMIT_MIN[key]}`);
+    }
+    out[key] = n;
+  }
+  return out;
+}
+
 export class Service {
   readonly store: Store;
   readonly tokens = new TokenRegistry();
@@ -334,7 +353,7 @@ export class Service {
       floor: input.floor ?? 'Térreo',
       status: 'draft',
       repoPath,
-      limits: { maxParallelSessions: 4, maxTasks: 50, maxDelegationDepth: 2, ...input.limits },
+      limits: { maxParallelSessions: 4, maxTasks: 50, maxDelegationDepth: 2, ...cleanLimits(input.limits) },
       testCommand: input.testCommand,
       createdBy: p.name,
       createdAt: now(),
@@ -349,7 +368,7 @@ export class Service {
   updateLimits(p: Principal, missionId: string, limits: Partial<MissionLimits>): Mission {
     assertCan(p, 'mission.control');
     const m = this.mission(missionId);
-    m.limits = { ...m.limits, ...limits };
+    m.limits = { ...m.limits, ...cleanLimits(limits) };
     this.store.save();
     this.store.emit({ kind: 'mission', action: 'limits', missionId, measured: true, data: m.limits as unknown as Record<string, unknown> });
     return m;
