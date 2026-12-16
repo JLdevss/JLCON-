@@ -41,7 +41,7 @@ function redactDeep<T>(v: T): T {
 }
 
 export function emptyState(): State {
-  return { version: 1, chat: [], proposals: [], reports: [], agents: [], missions: [], tasks: [], sessions: [], grants: [], settings: { maxGlobalSessions: 8 } };
+  return { version: 1, chat: [], proposals: [], reports: [], agents: [], missions: [], tasks: [], sessions: [], grants: [], settings: { maxGlobalSessions: 8, autoApprove: { enabled: false } } };
 }
 
 /** Local history: state.json (atomic writes) + events.jsonl (append-only). */
@@ -66,9 +66,20 @@ export class Store {
   }
 
   save(): void {
-    const tmp = this.stateFile + '.tmp';
+    // Per-process temp file (two writers must never rename each other's file) + short retry: on Windows an
+    // antivirus/indexer can briefly lock the target and rename fails with EPERM/EBUSY.
+    const tmp = `${this.stateFile}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2));
-    fs.renameSync(tmp, this.stateFile);
+    for (let i = 0; ; i++) {
+      try {
+        fs.renameSync(tmp, this.stateFile);
+        return;
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code;
+        if (i >= 8 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (i + 1));
+      }
+    }
   }
 
   emit(e: Omit<JlEvent, 'id' | 'ts'>): JlEvent {

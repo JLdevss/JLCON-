@@ -1,13 +1,14 @@
 import type { AgentProfile, DeskGrant, JlEvent, Mission, Task } from '../core/types.js';
 import type { AgentMetrics } from '../core/service.js';
-import type { IntegrationStatus } from '../adapters/types.js';
-import { lookFor, person, renderOffice, type OfficeAgent, type OfficeManager, type PersonState } from './office.js';
+import { mountConnections, type VaultBridge } from './connections.js';
+import { providerNames } from '../core/providers.js';
+import { lookFor } from './look.js';
 import { HQ, STATE_LABEL, type HqAgent, type HqState, type HqView } from './hq3d.js';
 import { FLOORS, floorOf, type FloorIndex } from './hq-layout.js';
 
 declare global {
   interface Window {
-    jlcon?: { rpc: <T = unknown>(method: string, params?: unknown) => Promise<T> };
+    jlcon?: { vault?: VaultBridge; pickFolders?: ()=>Promise<string[]>; rpc: <T = unknown>(method: string, params?: unknown) => Promise<T> };
     __jl?: unknown;
   }
 }
@@ -32,7 +33,7 @@ let missions: Mission[] = [];
 let metrics: AgentMetrics[] = [];
 let progress: { mission: Mission; tasks: Task[]; grants: DeskGrant[] }[] = [];
 let currentMission = '';
-let integrations: IntegrationStatus[] = [];
+
 
 function toast(msg: string) {
   const t = $('#toast');
@@ -54,16 +55,20 @@ async function act<T>(fn: () => Promise<T>): Promise<T | undefined> {
 // ───────── tabs ─────────
 document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
   b.addEventListener('click', () => {
+    rememberTablePositions();
     document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
     document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('on', t.id === 'tab-' + b.dataset.tab));
-    if (b.dataset.tab === 'integrations') void loadIntegrations();
+    restoreTablePositions();
+
   }),
 );
 
 document.querySelectorAll<HTMLButtonElement>('.side-tabs button').forEach((b) => b.addEventListener('click', () => showSide(b.dataset.side!)));
 function showSide(name: string) {
+  rememberTablePositions();
   document.querySelectorAll('.side-tabs button').forEach((x) => x.classList.toggle('on', (x as HTMLElement).dataset.side === name));
   document.querySelectorAll('.side-pane').forEach((p) => p.classList.toggle('on', p.id === 'side-' + name));
+  restoreTablePositions();
 }
 
 // ───────── mission controls ─────────
@@ -80,10 +85,25 @@ $('#ask').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = $<HTMLTextAreaElement>('#ask-text').value.trim();
   if (!text) return;
+  if (/^(?:cadê|cade|onde (?:estão|estao|ficam|está|esta)|mostrar|ver|baixar) (?:os |meus |as |minhas )?(?:arquivos|entregas|resultados|downloads)\s*[?!.]*$/i.test(text)) {
+    const box=$('#delivery-summary');
+    renderDeliveries();
+    if(!box.textContent)toast('A missão selecionada ainda não tem arquivos verificados.');
+    else {box.scrollIntoView({block:'nearest'});box.querySelector('button')?.focus();}
+    return;
+  }
   const btn = $<HTMLButtonElement>('#ask-send');
+  if (btn.disabled) return;
+  const execSel = $<HTMLSelectElement>('#ask-executor');
+  if (!execSel.value || execSel.selectedOptions[0]?.disabled) {
+    toast('Nenhuma IA pronta para executar. Abra Integrações: faça login numa CLI ou guarde uma chave de API.');
+    return;
+  }
   btn.disabled = true;
   btn.textContent = 'Planejando…';
-  const r = await act(() => rpc<{ mission: Mission }>('managerSend', { text, executor: $<HTMLSelectElement>('#ask-executor').value, planner: $<HTMLSelectElement>('#ask-planner').value }));
+  // The plan is made by the same AI that executes (no rule-based planner in normal use).
+  const executor = execSel.value;
+  const r = await act(() => rpc<{ mission: Mission }>('managerSend', { text, executor, planner: executor === 'simulated' ? 'simulated' : 'auto' }));
   btn.disabled = false;
   btn.textContent = 'Enviar ao gerente';
   if (r) {
@@ -96,14 +116,51 @@ $('#ask-text').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $<HTMLFormElement>('#ask').requestSubmit();
 });
 
+let lastDelivery = '';
+function renderDeliveries() {
+  const item = progress.find(x=>x.mission.id===currentMission);
+  const box = $('#delivery-summary');
+  const delivered = (item?.tasks||[]).filter(t=>t.status==='done'&&t.result?.commit);
+  const names = [...new Set(delivered.flatMap(t=>t.result?.files.map(f=>f.path)??[]))];
+  const key = JSON.stringify([currentMission,item?.mission.status,names]);
+  if(lastDelivery===key) return;
+  lastDelivery=key;
+  box.replaceChildren();
+  if(!item) return;
+  const final = ['done','failed','cancelled'].includes(item.mission.status);
+  if (!names.length) {
+    if(final) {
+      box.innerHTML='<div class="delivery-warning"><b>Nenhum arquivo entregue</b><br>Esta missão terminou sem alterações verificadas no Git. Confira o resumo de cada tarefa em “Quem faz o quê”.</div>';
+    }
+    return;
+  }
+  const title = document.createElement('strong');
+  title.textContent=names.length+' arquivo'+(names.length===1?' alterado':'s alterados')+(item.mission.status==='done'?'':' · entrega parcial');
+  const ul=document.createElement('ul');
+  for(const name of names){const li=document.createElement('li');li.textContent=name;ul.append(li);}
+  const download=document.createElement('button');
+  download.className='primary small';download.id='download-zip';download.textContent='Baixar entregas em ZIP';
+  download.onclick=async()=>{
+    download.disabled=true;
+    try {
+      const {data}=await rpc<{data:string}>('exportMission',{missionId:item.mission.id});
+      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+      const href=URL.createObjectURL(new Blob([bytes],{type:'application/zip'}));
+      const a=document.createElement('a');a.href=href;a.download='jlcon-'+item.mission.id+'.zip';document.body.append(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(href),60000);
+    }catch(e){toast((e as Error).message);}finally{download.disabled=false;}
+  };
+  box.append(title,ul,download);
+}
 async function renderManager() {
+  renderDeliveries();
   const chat = await rpc<{ id: string; from: string; author: string; text: string; ts: string }[]>('managerChat', { missionId: currentMission || undefined });
   if (chat.length !== chatCount || chatMission !== currentMission) {
     chatCount = chat.length;
     chatMission = currentMission;
     const box = $('#chat');
     box.innerHTML = chat.length
-      ? chat.map((m) => `<div class="msg ${m.from} ${/SIMULAD|SEM IA|sem IA/.test(m.text) ? 'sim' : ''}"><div class="who">${esc(m.author)} · ${m.ts.slice(11, 16)}</div>${esc(m.text)}</div>`).join('')
+      ? chat.map((m) => `<div class="msg ${m.from} ${/SIMULAD|SEM IA|sem IA/.test(m.text) ? 'sim' : ''}"><div class="who">${esc(m.author)} · ${new Date(m.ts).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</div>${esc(m.text)}</div>`).join('')
       : '<p class="note">Nenhuma conversa ainda. Escreva a missão abaixo.</p>';
     box.scrollTop = box.scrollHeight;
   }
@@ -128,8 +185,13 @@ function renderMissionBar() {
   sel.innerHTML = missions.length ? missions.map((m) => `<option value="${m.id}" ${m.id === currentMission ? 'selected' : ''}>${esc(m.title)} · ${m.id}</option>`).join('') : '<option value="">(nenhuma missão)</option>';
   const m = missions.find((x) => x.id === currentMission);
   const st = $('#mission-status');
-  st.textContent = m?.status ?? '';
-  st.className = 'pill ' + (m?.status ?? '');
+  const empty = m?.status === 'done' && !progress.find(x=>x.mission.id===m.id)?.tasks.some(t=>t.result?.files?.length);
+  st.textContent = empty ? 'Sem arquivos' : m ? ({running:'Em execução', paused:'Pausada', cancelled:'Cancelada', draft:'Rascunho', failed:'Falhou', done:'Concluída'}[m.status]) : '';
+  $<HTMLButtonElement>('#btn-start').disabled=!m||!['draft','paused'].includes(m.status);
+  $<HTMLButtonElement>('#btn-pause').disabled=m?.status!=='running';
+  $<HTMLButtonElement>('#btn-cancel').disabled=!m||!['draft','running','paused'].includes(m.status);
+  $<HTMLInputElement>('#max-par').disabled=!m||['done','cancelled'].includes(m.status);
+  st.className = 'pill ' + (empty?'paused':m?.status ?? '');
   const mp = $<HTMLInputElement>('#max-par');
   if (m && document.activeElement !== mp) mp.value = String(m.limits.maxParallelSessions);
 }
@@ -178,13 +240,37 @@ function missionSection(m: Mission | undefined, tasks: Task[]): string {
         <td>${t.result ? `<button class="small" data-diff="${t.id}">Diff</button>` : ''} ${t.status === 'done' && t.result?.commit ? `<button class="small" data-apply="${t.id}">Aplicar na cópia</button>` : ''}</td></tr>`;
     })
     .join('');
-  const planTag = m.plan ? (m.plan.simulated ? '<span class="plan-tag">PLANO SIMULADO · sem IA</span>' : `<span class="badge">plano: ${esc(m.plan.planner)}</span>`) : '';
+  const planTag = m.plan ? (m.plan.simulated ? (m.plan.executor === 'simulated' ? '<span class="plan-tag">PLANO SIMULADO · sem IA</span>' : '<span class="badge">divisão padrão da equipe</span>') : `<span class="badge">plano: ${esc(m.plan.planner)}</span>`) : '';
   return `<section class="floor"><div class="floor-head"><h2>Quem ficou com o quê — ${esc(m.title)}${planTag}</h2><span class="meta">${tasks.filter((t) => t.status === 'done').length}/${tasks.length} entregues · ${tasks.filter((t) => t.status === 'blocked').length} bloqueadas</span></div>
-    <div class="tasks"><table><tr><th>Tarefa</th><th>Responsável e motivo</th><th>Status</th><th>Resultado (diff)</th><th>Testes (rodados pela JL CON)</th><th></th></tr>${rows}</table>
-    ${tasks.some((t) => t.status === 'done') ? '<button class="small" id="btn-conflicts">Checar conflitos entre entregas</button>' : ''}</div></section>`;
+    <div class="tasks" data-scroll-key="tasks" role="region" aria-label="Tarefas e resultados da missão" tabindex="0"><table><tr><th>Tarefa</th><th>Responsável e motivo</th><th>Status</th><th>Resultado (diff)</th><th>Testes (rodados pela JL CON)</th><th>Ações</th></tr>${rows}</table></div>
+    ${tasks.some((t) => t.status === 'done') ? '<button class="small" id="btn-conflicts">Checar conflitos entre entregas</button>' : ''}</section>`;
+}
+
+// Polling replaces the table nodes. Keep the reading position per floor, including after switching tabs.
+const tablePositions = new Map<string, number>();
+let tableMission = '';
+let taskMarkup = '';
+function visibleTables() {
+  return document.querySelectorAll<HTMLElement>('#tab-building.on .side-pane.on [data-scroll-key]');
+}
+function rememberTablePositions() {
+  visibleTables().forEach((el) => tablePositions.set(el.dataset.scrollKey!, el.scrollLeft));
+}
+function restoreTablePositions(focusedKey?: string) {
+  visibleTables().forEach((el) => {
+    const key = el.dataset.scrollKey!;
+    el.scrollLeft = tablePositions.get(key) ?? 0;
+    if (key === focusedKey && el !== document.activeElement) el.focus({ preventScroll: true });
+  });
 }
 
 function renderFloors() {
+  const focusedKey = (document.activeElement as HTMLElement | null)?.dataset.scrollKey;
+  if (tableMission !== currentMission) {
+    tablePositions.clear();
+    tableMission = currentMission;
+    taskMarkup = '';
+  } else rememberTablePositions();
   const pr = progress.find((p) => p.mission.id === currentMission);
   const tasks = pr?.tasks ?? [];
   // floors of agents working on this mission first
@@ -214,26 +300,33 @@ function renderFloors() {
       return `<section class="floor">
         <div class="floor-head"><h2>${esc(floor)}</h2><span class="meta">${crew.length} agentes · ${running} trabalhando agora</span></div>
         <div class="tables">
-          <div><h3>Atividade ao vivo</h3><table><tr><th>Agente</th><th>Status</th><th>Tarefa</th><th>Ativo</th><th>Espera</th><th>Última ação</th><th>Quando</th></tr>${live}</table></div>
-          <div><h3>Entregas (Git, testes e eventos verificados)</h3><table><tr><th>Agente</th><th>Tarefas</th><th>Testes</th><th>Arquivos</th><th>Linhas</th><th>Artefatos</th><th>Cliques reais</th></tr>${deliv}</table>
+          <div data-scroll-key="live:${esc(floor)}" role="region" aria-label="Atividade ao vivo de ${esc(floor)}" tabindex="0"><h3>Atividade ao vivo</h3><table><tr><th>Agente</th><th>Status</th><th>Tarefa</th><th>Ativo</th><th>Espera</th><th>Última ação</th><th>Quando</th></tr>${live}</table></div>
+          <div data-scroll-key="deliveries:${esc(floor)}" role="region" aria-label="Entregas de ${esc(floor)}" tabindex="0"><h3>Entregas (Git, testes e eventos verificados)</h3><table><tr><th>Agente</th><th>Tarefas</th><th>Testes</th><th>Arquivos</th><th>Linhas</th><th>Artefatos</th><th>Cliques reais</th></tr>${deliv}</table>
           <p class="note">Linhas vêm do diff — volume não é nota de qualidade. "—" = ainda não medido.</p></div>
         </div>
       </section>`;
     })
     .join('');
-  $('#side-tasks').innerHTML = missionSection(pr?.mission, tasks) || '<p class="note">Nenhuma tarefa nesta missão ainda.</p>';
-  paint($('#side-tasks'));
-  paint();
-  document.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => b.addEventListener('click', () => showDiff(b.dataset.diff!)));
-  document.querySelectorAll<HTMLButtonElement>('[data-apply]').forEach((b) =>
+  paint($('#floors'));
+  const next = missionSection(pr?.mission, tasks) || '<p class="note">Nenhuma tarefa nesta missão ainda.</p>';
+  if (taskMarkup === next) {
+    restoreTablePositions(focusedKey);
+    return;
+  }
+  taskMarkup = next;
+  const pane = $('#side-tasks');
+  pane.innerHTML = next;
+  paint(pane);
+  restoreTablePositions(focusedKey);
+  pane.querySelectorAll<HTMLButtonElement>('[data-diff]').forEach((b) => b.addEventListener('click', () => showDiff(b.dataset.diff!)));
+  pane.querySelectorAll<HTMLButtonElement>('[data-apply]').forEach((b) =>
     b.addEventListener('click', () => confirm('Juntar esta entrega na branch main do repositório DESCARTÁVEL da missão? O seu projeto original não é tocado.') && act(() => rpc('applyTask', { id: b.dataset.apply }))),
   );
-  document.querySelector('#btn-conflicts')?.addEventListener('click', showConflicts);
-  document.querySelectorAll<HTMLButtonElement>('[data-focus]').forEach((b) => b.addEventListener('click', () => (focusAgent(b.dataset.focus!), void openAgent(b.dataset.focus!))));
+  pane.querySelector('#btn-conflicts')?.addEventListener('click', showConflicts);
+  pane.querySelectorAll<HTMLButtonElement>('[data-focus]').forEach((b) => b.addEventListener('click', () => (focusAgent(b.dataset.focus!), void openAgent(b.dataset.focus!))));
 }
 
-// ───────── office view ─────────
-let officeSig = '';
+// ───────── 3D headquarters ─────────
 const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 /** State of a character, derived only from orchestrator data (task status, sessions, proposals) — never from its story. */
@@ -259,47 +352,36 @@ function agentState(a: AgentProfile, tasks: Task[]): [HqState, string | undefine
   if (mine.length && mine.every((t) => t.status === 'done')) return ['done', 'entregue'];
   return ['idle', undefined];
 }
-const to2d = (s: HqState): PersonState => (s === 'reviewing' ? 'working' : s === 'blocked' ? 'stuck' : s);
-
-// ───────── 3D headquarters (the centre of the app); the SVG plan stays as the light option ─────────
 let hq: HQ | undefined;
-let mode: '3d' | '2d' = localStorage.getItem('jl.mode') === '2d' || !HQ.supported() ? '2d' : '3d';
 let follow = false;
 let lastStates = new Map<string, HqState>();
 const followQueue: string[] = [];
 let followUntil = 0;
 let hqAgents: HqAgent[] = [];
 
-function setMode(m: '3d' | '2d') {
-  mode = m;
-  localStorage.setItem('jl.mode', m);
-  $('#hq').classList.toggle('hidden', m !== '3d');
-  $('#office').classList.toggle('hidden', m !== '2d');
-  $('.floor-nav').classList.toggle('hidden', m !== '3d');
-  $('.follow').classList.toggle('hidden', m !== '3d');
-  $('#btn-mode').textContent = m === '3d' ? 'Planta 2D' : 'Sede 3D';
-  if (m === '3d') {
-    if (!hq) {
-      hq = new HQ($('#hq'));
-      hq.onPick = (id) => (id === 'manager' ? showSide('manager') : void openAgent(id));
-      hq.onView = markView;
-    } else hq.start();
-  } else hq?.stop();
-  officeSig = '';
-  renderOfficeView();
+/** The 3D headquarters is the only view. Without WebGL the app explains it instead of drawing a lesser copy. */
+function mountHq() {
+  if (!HQ.supported()) {
+    $('#hq').innerHTML = '<div class="hq-unsupported"><b>A sede 3D precisa de aceleração gráfica (WebGL).</b><p>Atualize o driver de vídeo ou ative a aceleração de hardware. As missões, o gerente e as integrações continuam funcionando no painel ao lado.</p></div>';
+    return;
+  }
+  hq = new HQ($('#hq'));
+  hq.onPick = (id) => (id === 'manager' ? showSide('manager') : void openAgent(id));
+  hq.onView = markView;
 }
+const viewLog: string[] = [];
 function markView(v: HqView) {
+  viewLog.push(`${JSON.stringify(v)} @ ${(new Error().stack ?? '').split('\n').slice(2, 6).map((l) => l.trim()).join(' < ')}`);
+  if (viewLog.length > 30) viewLog.shift();
   const key = v.mode === 'overview' ? 'overview' : String(v.floor);
   document.querySelectorAll<HTMLButtonElement>('.floor-nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === key));
 }
 document.querySelectorAll<HTMLButtonElement>('.floor-nav button').forEach((b) =>
   b.addEventListener('click', () => (b.dataset.view === 'overview' ? hq?.overview() : hq?.focusFloor(Number(b.dataset.view) as FloorIndex))),
 );
-$('#btn-mode').addEventListener('click', () => setMode(mode === '3d' ? '2d' : '3d'));
 $<HTMLInputElement>('#follow').addEventListener('change', (e) => ((follow = (e.target as HTMLInputElement).checked), (followUntil = 0)));
 
 function focusAgent(id: string) {
-  if (mode !== '3d') setMode('3d');
   hq?.focusAgent(id);
 }
 function cycleAgent(dir: 1 | -1) {
@@ -313,7 +395,8 @@ function cycleAgent(dir: 1 | -1) {
 }
 document.addEventListener('keydown', (e) => {
   const t = e.target as HTMLElement;
-  if (mode !== '3d' || !hq || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || document.querySelector('dialog[open]')) return;
+  if (t.closest('[data-scroll-key]') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+  if (!hq || e.ctrlKey || e.metaKey || e.altKey || /INPUT|TEXTAREA|SELECT/.test(t.tagName) || document.querySelector('dialog[open]')) return;
   if (e.key === '0' || e.key === 'Escape') hq.overview();
   else if (e.key >= '1' && e.key <= '3') hq.focusFloor((Number(e.key) - 1) as FloorIndex);
   else if (e.key === 'ArrowRight') cycleAgent(1);
@@ -330,7 +413,7 @@ function followTick(next: HqAgent[]) {
     if (prev !== undefined && prev !== a.state && (a.state === 'working' || a.state === 'reviewing' || a.state === 'blocked') && !followQueue.includes(a.id)) followQueue.push(a.id);
   }
   lastStates = new Map(next.map((a) => [a.id, a.state]));
-  if (!follow || !hq || mode !== '3d' || Date.now() < followUntil || !followQueue.length) return;
+  if (!follow || !hq || Date.now() < followUntil || !followQueue.length) return;
   const id = followQueue.shift()!;
   if (hq.focusAgent(id)) followUntil = Date.now() + 3500;
 }
@@ -348,44 +431,18 @@ function renderOfficeView() {
   const simCount = hqAgents.filter((a) => a.simulated).length;
   $('#hq-sim').textContent = simCount ? `SIMULAÇÃO · ${simCount} agente(s) rodam o roteiro de teste, sem IA` + (m?.plan?.simulated ? ' · plano por regras' : '') : m?.plan?.simulated ? 'SIMULAÇÃO · plano por regras, sem IA' : '';
   $('#hq-sim').classList.toggle('hidden', !$('#hq-sim').textContent);
-  const busyFloors = new Set(tasks.map((t) => agents.find((a) => a.id === t.agentId)?.floor));
-  const floorNames = [...new Set(agents.map((a) => a.floor))].sort((x, y) => Number(busyFloors.has(y)) - Number(busyFloors.has(x)));
-  const floors = floorNames.map((fl) => {
-    const people: OfficeAgent[] = agents
-      .filter((a) => a.floor === fl)
-      .map((a) => {
-        const [state, bubble] = agentState(a, tasks);
-        const mt = metrics.find((x) => x.agentId === a.id);
-        return { agent: a, state: to2d(state), bubble: state === 'done' ? undefined : bubble, simulated: a.provider === 'simulated' || !!mt?.simulated, deskActions: mt?.deskActions ?? 0 };
-      });
-    const working = people.filter((p) => p.state === 'working').length;
-    return { title: fl, sub: `${people.length} agentes · ${working} trabalhando`, people };
-  });
   const done = tasks.filter((t) => t.status === 'done').length;
   const running = tasks.filter((t) => t.status === 'running').length;
   const waiting = tasks.filter((t) => ['blocked', 'queued', 'paused'].includes(t.status)).length;
-  const mgr: OfficeManager = !m
+  const mgr: { state: 'working' | 'alert' | 'done' | 'idle'; board: string[]; bubble?: string; planLabel?: string } = !m
     ? { state: 'idle', board: ['Sem missão ainda', 'Escreva no chat ao lado →'], bubble: 'qual é a missão?' }
     : {
         state: pendingProps.length ? 'alert' : m.status === 'running' ? 'working' : m.status === 'done' ? 'done' : m.status === 'failed' ? 'alert' : 'idle',
         board: [short(m.title, 40), `${done}/${tasks.length} entregues`, `${running} trabalhando · ${waiting} esperando`],
-        planLabel: m.plan?.simulated ? 'PLANO SIMULADO · sem IA' : undefined,
+        planLabel: m.plan?.simulated && m.plan.executor === 'simulated' ? 'PLANO SIMULADO · sem IA' : undefined,
         bubble: pendingProps.length ? `${pendingProps.length} decisão(ões) pendente(s)` : m.status === 'running' ? `coordenando ${tasks.length} tarefas` : m.status === 'done' ? 'relatório pronto' : m.status === 'failed' ? 'preciso da sua decisão' : undefined,
       };
-  if (mode === '3d' && hq) {
-    hq.update({ ...mgr, board: [...mgr.board, m ? `${tasks.length} tarefas · ${new Set(tasks.map((t) => t.agentId)).size} responsáveis` : ''].filter(Boolean) }, hqAgents);
-    return;
-  }
-  const sig = JSON.stringify([mgr, floors.map((f) => [f.title, f.sub, f.people.map((p) => [p.agent.id, p.agent.name, p.agent.role, p.agent.color, p.agent.look, p.state, p.bubble, p.simulated, p.deskActions])])]);
-  if (sig === officeSig) return; // keep CSS animations running between polls
-  officeSig = sig;
-  $('#office').innerHTML = renderOffice(mgr, floors);
-  $('#office').querySelectorAll<SVGGElement>('.person').forEach((el) => {
-    const id = el.dataset.agent!;
-    const open = () => (id === 'manager' ? showSide('manager') : openAgent(id));
-    el.addEventListener('click', open);
-    el.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && open());
-  });
+  hq?.update({ ...mgr, board: [...mgr.board, m ? `${tasks.length} tarefas · ${new Set(tasks.map((t) => t.agentId)).size} responsáveis` : ''].filter(Boolean) }, hqAgents);
 }
 
 function colorPatch(p: string) {
@@ -401,10 +458,10 @@ async function showDiff(taskId: string) {
   $('#diff-body').innerHTML = `<h3>${esc(t.title)}</h3>
     <p class="note">Branch ${esc(t.result?.branch)} · commit ${esc(t.result?.commit?.slice(0, 10) ?? 'sem mudanças')} · ${esc(t.status)}</p>
     ${t.result?.summary ? `<p><b>Resumo do agente:</b> ${esc(t.result.summary)}</p>` : ''}
-    ${t.result?.tests ? `<p><b>Testes (${esc(t.result.tests.command)}, rodados pela JL CON):</b> ${t.result.tests.passed ? 'passou' : 'falhou'}</p><pre class="patch">${esc(t.result.tests.output.slice(-1500))}</pre>` : ''}
+    ${t.result?.tests ? `<p><b>Testes (${esc(t.result.tests.command)}, rodados pela JL CON):</b> ${t.result.tests.count===0?'nenhum teste encontrado':t.result.tests.passed ? 'passou' : 'falhou'}</p><pre class="patch">${esc(t.result.tests.output.slice(-1500))}</pre>` : ''}
     ${t.result?.usage ? `<p class="note">Uso informado pelo provedor: ${esc(JSON.stringify(t.result.usage))}</p>` : '<p class="note">Uso: não informado pela integração.</p>'}
     <table><tr><th>Arquivo</th><th>+</th><th>−</th></tr>${d.diff.files.map((f) => `<tr><td>${esc(f.path)}</td><td class="num plus">${f.added}</td><td class="num minus">${f.removed}</td></tr>`).join('')}</table>
-    <pre class="patch">${colorPatch(d.diff.patch || '(sem diff)')}</pre>`;
+    <pre class="patch" data-git-patch>${colorPatch(d.diff.patch || '(sem diff)')}</pre>`;
   $<HTMLDialogElement>('#diff').showModal();
 }
 
@@ -445,7 +502,7 @@ async function renderAgentLive() {
     ${pendingProps.some((p) => p.fromAgentId === a.id) ? '<div class="minus">O gerente propôs reatribuir uma tarefa deste agente (mesmas permissões) — decida na aba Gerente.</div>' : ''}</div>
     <h4>Deskcrew — ações reais no desktop</h4>${
       desk.length
-        ? `<ul class="desk-log">${desk.map((e) => `<li><b data-fg="${esc(a.color)}">${esc(a.name)}</b> ${e.action === 'click' ? 'clicou' : e.action === 'refused' ? '<span class="minus">foi impedido de clicar</span>' : '<span class="minus">tentou clicar (falhou)</span>'} em “${esc(e.data.target)}” na janela “${esc(e.data.window)}” <span class="note">${e.ts.slice(11, 19)} · via Deskcrew</span></li>`).join('')}</ul>`
+        ? `<ul class="desk-log">${desk.map((e) => `<li><b data-fg="${esc(a.color)}">${esc(a.name)}</b> ${e.action === 'click' ? 'clicou' : e.action === 'refused' ? '<span class="minus">foi impedido de clicar</span>' : '<span class="minus">tentou clicar (falhou)</span>'} em “${esc(e.data.target)}” na janela “${esc(e.data.window)}” <span class="note">${new Date(e.ts).toLocaleTimeString('pt-BR')} · via Deskcrew</span></li>`).join('')}</ul>`
         : '<p class="note">Nenhuma ação deste agente registrada pelo Deskcrew. A cena não desenha cursor nem clique.</p>'
     }`;
   paint(box);
@@ -484,10 +541,10 @@ async function openAgent(id?: string) {
       <div><label>Cabelo (cor)</label><input type="color" name="look_hair" value="${look.hair}"></div>
       <div><label>Calça</label><input type="color" name="look_pants" value="${look.pants}"></div>
     </div>
-    <div class="row2"><div><label>Cor da roupa e da etiqueta</label><input name="color" type="color" value="${v('color', '#ffb020')}"></div><div><label>Avatar (2D)</label><input name="avatar" maxlength="4" value="${v('avatar')}"></div></div>
-    ${a ? '<p class="note">Mudanças de aparência aparecem na cena enquanto você edita; só valem depois de Salvar.</p>' : '<svg class="look-preview" viewBox="-60 -150 120 165" id="look-preview"></svg>'}
+    <label>Cor da roupa e da etiqueta</label><input name="color" type="color" value="${v('color', '#a3e635')}">
+    <p class="note">${a ? 'Mudanças de aparência aparecem na sede enquanto você edita; só valem depois de Salvar.' : 'O personagem aparece na sede 3D assim que for contratado.'}</p>
     <details class="adv"><summary>Execução e permissões</summary>
-    <div class="row2"><div><label>Provedor</label><select name="provider">${['codex-cli', 'claude-code', 'simulated'].map((p) => `<option ${a?.provider === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div><div><label>Modelo (opcional)</label><input name="model" value="${v('model')}"></div></div>
+    <div class="row2"><div><label>Provedor</label><select name="provider">${Object.keys(providerNames).filter((p) => p !== 'simulated' || a?.provider === p).map((p) => `<option ${a?.provider === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div><div><label>Modelo (opcional)</label><input name="model" value="${v('model')}"></div></div>
     <label>Equipe</label><input name="floor" value="${v('floor', 'Térreo')}">
     <label>Ferramentas permitidas</label><div class="tools">${TOOLS.map(([t, d]) => `<label title="${d}"><input type="checkbox" name="tool" value="${t}" ${a?.tools.includes(t as never) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
     <p class="note">Controle do desktop nunca vem de uma ferramenta: cada uso exige sua autorização por missão e por janela.</p></details>
@@ -504,9 +561,8 @@ async function openAgent(id?: string) {
   form.addEventListener('input', () => {
     const f = new FormData(form);
     const l = lookFor({ id: a?.id ?? 'novo', look: readLook() as AgentProfile['look'] });
-    const color = String(f.get('color') || '#ffb020');
-    if (!a) $('#look-preview').innerHTML = person('preview', String(f.get('name') ?? ''), color, l, 'idle');
-    else if (hq && mode === '3d') {
+    const color = String(f.get('color') || '#a3e635');
+    if (a && hq) {
       clearTimeout(livePreview);
       livePreview = setTimeout(() => hq!.preview(a.id, l, color), 120);
     }
@@ -516,7 +572,6 @@ async function openAgent(id?: string) {
   document.querySelector('#btn-desk')?.addEventListener('click', () => a && focusAgent(a.id));
   $('#btn-close-agent').addEventListener('click', () => {
     panelAgent = undefined;
-    officeSig = '';
     showSide('manager');
   });
   form.addEventListener('submit', async (e) => {
@@ -525,7 +580,7 @@ async function openAgent(id?: string) {
     const data: Record<string, unknown> = Object.fromEntries([...f.entries()].filter(([k]) => k !== 'tool' && !k.startsWith('look_')));
     data.tools = f.getAll('tool');
     data.look = readLook();
-    if (!data.model) delete data.model;
+    if (!data.model) data.model = '';
     const r = await act(() => (a ? rpc<AgentProfile>('updateAgent', { id: a.id, patch: data }) : rpc<AgentProfile>('createAgent', data)));
     if (r) {
       toast(a ? 'Perfil salvo.' : 'Subagente contratado.');
@@ -534,16 +589,39 @@ async function openAgent(id?: string) {
   });
 }
 
-async function loadIntegrations() {
-  $('#integrations').innerHTML = '<p class="note">Detectando integrações (rodando --version / status de login de cada CLI)…</p>';
-  integrations = await rpc<IntegrationStatus[]>('integrations');
-  $('#integrations').innerHTML =
-    `<div class="row"><b>Integração</b><b>Estado</b><b>Versão</b><b>Detalhe</b></div>` +
-    integrations
-      .map((i) => `<div class="row"><span>${esc(i.label)} <span class="badge">${i.kind}</span>${i.adapterImplemented ? '' : '<span class="badge">sem adaptador</span>'}</span><span class="state ${i.state}">${i.state}</span><span>${esc(i.version ?? '—')}</span><span class="note">${esc(i.detail)}${i.path ? ` · ${esc(i.path)}` : ''}</span></div>`)
-      .join('') +
-    `<p class="note">Login de CLI e chave de API são coisas diferentes. Chaves de API ficarão no cofre do sistema — nunca no chat, na interface ou nos logs.</p>`;
+const conn = mountConnections(rpc, toast);
+
+// ───────── "Aceitar tudo" (owner opt-in, off by default, one click to turn off) ─────────
+let acceptAll: boolean | undefined;
+function showAcceptAll(on: boolean) {
+  const changed = acceptAll !== on;
+  acceptAll = on;
+  const b = $<HTMLButtonElement>('#btn-accept-all');
+  b.textContent = on ? 'Aceitar tudo: LIGADO' : 'Aceitar tudo: desligado';
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  $('#accept-banner').classList.toggle('hidden', !on);
+  if (changed) conn.setAuto(on);
 }
+async function setAcceptAll(on: boolean) {
+  const msg = [
+    'Ligar “Aceitar tudo”?',
+    '',
+    'A JL CON passa a aceitar sozinha:',
+    '• reatribuir uma tarefa travada para outro agente com o mesmo papel e as mesmas permissões;',
+    '• pedidos de controle do desktop, só nas janelas que o próprio agente nomeou e só enquanto a tarefa dele roda;',
+    '• buscar CLIs em todos os discos locais e registrar a JL CON por MCP no Codex, Claude e Gemini (com cópia da configuração antes).',
+    '',
+    'Continua proibido: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre e um agente ampliar as próprias permissões.',
+    'Você desliga com um clique, e desligar revoga o controle de janelas concedido automaticamente.',
+  ].join('\n');
+  if (on && !confirm(msg)) return;
+  const r = await act(() => rpc<{ autoApprove?: { enabled: boolean } }>('setAutoApprove', { enabled: on }));
+  if (r) showAcceptAll(r.autoApprove?.enabled === true);
+}
+$('#btn-accept-all').addEventListener('click', () => void setAcceptAll(!acceptAll));
+$('#btn-accept-off').addEventListener('click', () => void setAcceptAll(false));
+void rpc<{ autoApprove: { enabled: boolean } }>('getSettings').then((s) => showAcceptAll(s.autoApprove.enabled)).catch(() => showAcceptAll(false));
 
 async function renderEvents() {
   if (!$('#tab-events').classList.contains('on')) return;
@@ -553,7 +631,7 @@ async function renderEvents() {
     .reverse()
     .map((e) => {
       const a = agents.find((x) => x.id === e.agentId);
-      return `<div class="ev"><span class="k">${e.ts.slice(11, 19)}</span><span>${esc(e.kind)}${e.simulated ? ' <span class="badge sim">sim</span>' : ''}</span><span><b data-fg="${esc(a?.color)}">${esc(a?.name ?? '')}</b> ${esc(e.action)}</span><span class="note">${esc(JSON.stringify(e.data).slice(0, 220))}</span></div>`;
+      return `<div class="ev"><span class="k">${new Date(e.ts).toLocaleTimeString('pt-BR')}</span><span>${esc(e.kind)}${e.simulated ? ' <span class="badge sim">sim</span>' : ''}</span><span><b data-fg="${esc(a?.color)}">${esc(a?.name ?? '')}</b> ${esc(e.action)}</span><span class="note">${esc(JSON.stringify(e.data).slice(0, 220))}</span></div>`;
     })
     .join('');
   paint($('#events'));
@@ -572,13 +650,14 @@ async function refresh() {
   if (panelAgent && $('#side-agent').classList.contains('on')) await renderAgentLive();
 }
 
-setMode(mode);
+mountHq();
 void refresh();
 setInterval(() => void refresh().catch(() => {}), 1000);
 
 // Read-only hooks for the automated UI tour (scripts drive real clicks; these only report what is on screen).
 window.__jl = {
   view: () => hq?.getView(),
+  viewLog: () => viewLog.slice(),
   flying: () => hq?.isFlying() ?? false,
   screenOf: (id: string) => hq?.screenOf(id),
   agents: () => hqAgents.map((a) => ({ id: a.id, name: a.name, state: a.state, floor: a.floor, simulated: a.simulated, bubble: a.bubble })),

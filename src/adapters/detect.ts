@@ -1,7 +1,12 @@
 import type { IntegrationStatus } from './types.js';
+import { detectHermes } from './hermes.js';
+import { detectGrok } from './grok.js';
 import type { ProviderId } from '../core/types.js';
 import { execText } from './process.js';
-import { locateClaude, locateCodex, locateDeskcrew, onPath } from './locate.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { locateClaude, locateCodex, locateDeskcrew, locateGemini } from './locate.js';
 
 /** Last runtime failure per provider (e.g. "out of credits"), recorded by the orchestrator. */
 export const lastRuntimeError = new Map<string, string>();
@@ -23,9 +28,13 @@ async function codex(): Promise<IntegrationStatus> {
   const v = await execText(bin.command, [...bin.prefixArgs, '--version']);
   const auth = await execText(bin.command, [...bin.prefixArgs, 'login', 'status']);
   const help = await execText(bin.command, [...bin.prefixArgs, 'exec', '--help']);
-  const loggedIn = /logged in/i.test(auth.stdout + auth.stderr);
+  const loggedIn = codexLoggedIn(auth);
   const compatible = help.stdout.includes('--json') && help.stdout.includes('--ignore-user-config');
-  return finish({ ...base, installed: true, authenticated: loggedIn, compatible, version: v.stdout.trim(), path: bin.path, detail: `${(auth.stdout + auth.stderr).trim().split('\n')[0] || 'sem status'} · créditos/limites só aparecem ao rodar uma sessão` });
+  return finish({ ...base, installed: true, authenticated: loggedIn, compatible, version: v.stdout.trim(), path: bin.path, detail: `${loggedIn ? 'Login confirmado' : 'Login não confirmado'} · créditos e limites só aparecem ao rodar uma sessão` });
+}
+
+export function codexLoggedIn(auth: { code: number; stdout: string; stderr: string }) {
+  return auth.code === 0 && /^\s*logged in\b/im.test(auth.stdout + '\n' + auth.stderr);
 }
 
 async function claude(): Promise<IntegrationStatus> {
@@ -43,16 +52,6 @@ async function claude(): Promise<IntegrationStatus> {
   const help = await execText(bin.command, [...bin.prefixArgs, '--help']);
   const compatible = help.stdout.includes('stream-json') && help.stdout.includes('--mcp-config');
   return finish({ ...base, installed: true, authenticated: loggedIn, compatible, version: v.stdout.trim(), path: bin.path, detail: `via ${bin.via}${loggedIn === false ? ' · CLI não autenticada (rode "claude auth login")' : ''}` });
-}
-
-async function simpleCli(provider: ProviderId, label: string, name: string, note: string): Promise<IntegrationStatus> {
-  const p = onPath(name);
-  const base = { provider, label, kind: 'cli' as const, adapterImplemented: false };
-  if (!p) return finish({ ...base, installed: false, authenticated: false, compatible: false, detail: `${name} não encontrado` });
-  // npm .cmd shims are not executed (no shell); their version stays unknown until an adapter exists.
-  const v = /\.(cmd|bat)$/i.test(p) ? undefined : await execText(p, ['--version']);
-  const version = v ? (v.stdout || v.stderr).trim().split('\n')[0] || undefined : undefined;
-  return finish({ ...base, installed: true, authenticated: 'unknown', compatible: 'unknown', version, path: p, detail: note });
 }
 
 async function deskcrew(): Promise<IntegrationStatus> {
@@ -73,25 +72,20 @@ const API_PROVIDERS: [ProviderId, string][] = [
   ['api-xai', 'xAI API'],
 ];
 
-export async function detectIntegrations(): Promise<IntegrationStatus[]> {
+export async function detectIntegrations(opts: { hasSecret?: (name: string) => Promise<boolean> } = {}): Promise<IntegrationStatus[]> {
   const cli = await Promise.all([
+    gitTool(),
     codex(),
     claude(),
-    simpleCli('hermes', 'Hermes Agent', 'hermes', 'adaptador ainda não implementado'),
-    simpleCli('gemini-cli', 'Gemini CLI', 'gemini', 'adaptador ainda não implementado'),
-    simpleCli('grok-build', 'Grok Build', 'grok', 'adaptador ainda não implementado'),
+    detectHermes(),
+    gemini(await (opts.hasSecret?.('gemini-api-key') ?? Promise.resolve(false)).catch(() => false)),
+    detectGrok(),
     deskcrew(),
   ]);
-  const api: IntegrationStatus[] = API_PROVIDERS.map(([provider, label]) => ({
-    provider,
-    label,
-    kind: 'api',
-    state: 'unavailable',
-    installed: false,
-    authenticated: false,
-    compatible: 'unknown',
-    adapterImplemented: false,
-    detail: 'conexão por chave de API: próxima etapa (chave fica no cofre do sistema, nunca no chat)',
+  const api = await Promise.all(API_PROVIDERS.map(async ([provider, label]): Promise<IntegrationStatus> => {
+    const saved = !!(await opts.hasSecret?.(provider + '-key')) && !!(await opts.hasSecret?.(provider + '-model'));
+    return { provider, label, kind: 'api', state: saved ? 'installed' : 'unavailable', installed: saved, authenticated: saved ? 'unknown' : false,
+      compatible: 'unknown', adapterImplemented: true, detail: saved ? 'Chave e modelo no cofre. Acesso ainda não validado.' : 'Configure a chave e o modelo no aplicativo de desktop.' };
   }));
   const test: IntegrationStatus = {
     provider: 'simulated',
@@ -104,5 +98,40 @@ export async function detectIntegrations(): Promise<IntegrationStatus[]> {
     adapterImplemented: true,
     detail: 'processos reais executando um roteiro fixo — para provar o executor sem conta de IA',
   };
-  return [...cli, ...api, test];
+  return process.env.JLCON_ALLOW_SIMULATED === '1' ? [...cli, ...api, test] : [...cli, ...api];
+}
+
+/** Git is required (one disposable repo per mission, one worktree per session). The installer never installs it. */
+async function gitTool(): Promise<IntegrationStatus> {
+  const v = await execText('git', ['--version']);
+  const ok = v.code === 0 && /git version/.test(v.stdout);
+  return {
+    provider: 'git', label: 'Git (obrigatório)', kind: 'system', adapterImplemented: true,
+    state: ok ? 'compatible' : 'unavailable', installed: ok, authenticated: 'unknown', compatible: ok,
+    version: ok ? v.stdout.trim() : undefined,
+    detail: ok ? 'usado para a cópia isolada de cada missão e de cada agente' : 'Git não encontrado no PATH — instale em https://git-scm.com e reabra a JL CON (nada é instalado automaticamente)',
+  };
+}
+
+async function gemini(hasKey: boolean): Promise<IntegrationStatus> {
+  const bin = locateGemini();
+  const base = { provider: 'gemini-cli' as const, label: 'Gemini CLI', kind: 'cli' as const, adapterImplemented: true };
+  if (!bin) return finish({ ...base, installed: false, authenticated: false, compatible: false, detail: 'gemini não encontrado (npm i -g @google/gemini-cli)' });
+  const v = await execText(bin.command, [...bin.prefixArgs, '--version']);
+  const help = await execText(bin.command, [...bin.prefixArgs, '--help']);
+  const compatible = help.stdout.includes('stream-json') && help.stdout.includes('--approval-mode');
+  // Login state is read from the user's own Gemini settings file (read-only); a key in the JL CON vault wins.
+  let login = '';
+  try {
+    const s = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.gemini', 'settings.json'), 'utf8'));
+    login = s?.security?.auth?.selectedType ?? s?.selectedAuthType ?? '';
+  } catch {
+    /* no settings */
+  }
+  const detail = hasKey
+    ? 'chave de API no cofre do sistema · cada sessão usa uma configuração isolada do Gemini'
+    : login
+      ? 'Login configurado, ainda sem validação de acesso pelo provedor.'
+      : 'sem login e sem chave: adicione uma chave de API do Google AI Studio no cofre';
+  return finish({ ...base, installed: true, authenticated: hasKey ? 'unknown' : login ? 'unknown' : false, compatible, version: v.stdout.trim().split('\n')[0], path: bin.path, detail });
 }

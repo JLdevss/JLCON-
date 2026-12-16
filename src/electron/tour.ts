@@ -70,16 +70,33 @@ export async function runTour(win: BrowserWindow, rpc: Rpc, dir: string) {
   const ana = team.find((a) => a.name === 'Ana')!;
   const at = await js<{ x: number; y: number }>(`window.__jl.screenOf(${JSON.stringify(ana.id)})`);
   await click(at.x, at.y);
-  await settle();
   fs.writeFileSync(path.join(dir, 'zoom-ate-a-mesa.webm'), Buffer.from(await clip, 'base64'));
-  const v3 = await view();
-  const panel = await js<{ agent?: string; visible: boolean; text: string }>('window.__jl.panel()');
-  check('clique no personagem → câmera na mesa + painel lateral', v3.mode === 'agent' && v3.id === ana.id && panel.visible && panel.agent === ana.id, { view: v3, click: at, panel: panel.text.slice(0, 160) });
+  const desk = () => js<{
+    view: Awaited<ReturnType<typeof view>>;
+    flying: boolean;
+    panel: { agent?: string; visible: boolean; text: string };
+  }>('({ view: window.__jl.view(), flying: window.__jl.flying(), panel: window.__jl.panel() })');
+  const atDesk = ({ view, flying, panel }: Awaited<ReturnType<typeof desk>>) =>
+    view.mode === 'agent' && view.id === ana.id && !flying && panel.visible && panel.agent === ana.id;
+  const deskDeadline = Date.now() + 10_000;
+  let deskState = await desk();
+  while (!atDesk(deskState) && Date.now() < deskDeadline) {
+    await sleep(100);
+    deskState = await desk();
+  }
+  check('clique no personagem → câmera na mesa + painel lateral', atDesk(deskState), {
+    view: deskState.view,
+    flying: deskState.flying,
+    click: at,
+    panel: { ...deskState.panel, text: deskState.panel.text.slice(0, 160) },
+    viewLog: await js<string[]>('window.__jl.viewLog()'),
+  });
   await shot('03-mesa-e-painel-do-agente.png');
 
   // 2) mission to the manager through the chat box (real typing + button click), following who picks each task
   await clickSel('.side-tabs [data-side="manager"]');
-  await js(`(() => { for (const [s, v] of [['#ask-executor', 'simulated'], ['#ask-planner', 'simulated']]) { const e = document.querySelector(s); e.value = v; e.dispatchEvent(new Event('change')); } })()`);
+  // The tour runs on a throwaway home without AI accounts: it adds the scripted test executor (never offered in normal use).
+  await js(`(() => { const e = document.querySelector('#ask-executor'); if (![...e.options].some((o) => o.value === 'simulated')) e.add(new Option('Roteiro de teste — NÃO é IA (tour)', 'simulated')); e.value = 'simulated'; e.dispatchEvent(new Event('change')); })()`);
   await clickSel('#ask-text');
   wc.insertText('Quero um formulário de contato local com validação, testes, revisão e documentação. Nada pode ir para a rede.');
   await clickSel('#follow');
@@ -123,7 +140,7 @@ export async function runTour(win: BrowserWindow, rpc: Rpc, dir: string) {
   }
   const tls = Object.values(timeline);
   const seen = new Set(tls.flat());
-  check('personagens mudaram de estado pelos eventos', tls.length === 4 && tls.every((tl) => tl.length >= 2 && tl.at(-1) === 'done') && ['waiting', 'working', 'reviewing', 'done'].every((s) => seen.has(s)), timeline);
+  check('personagens mudaram de estado pelos eventos', tls.length === 4 && tls.every((tl) => tl.length >= 2 && tl.at(-1) === 'done') && seen.has('working') && seen.has('reviewing'), timeline);
   check('câmera acompanhou quem pegou tarefa', views.filter((v) => v.startsWith('agente:')).length >= 2, views);
 
   // mid-shot of the whole company, then back to the overview

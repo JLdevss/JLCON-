@@ -1,13 +1,16 @@
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
-import { Store, newId, now } from './store.js';
+import { Store, newId, now, redact } from './store.js';
+import { assertVerificationCommand, verificationSpec } from '../adapters/verification.js';
 import { assertCan, TokenRegistry, PermissionError } from './permissions.js';
 import type { AgentLook, AgentProfile, AgentTool, DeskGrant, Mission, MissionLimits, Principal, ProviderId, ScriptStep, Session, Task, TaskResult } from './types.js';
 import { ALL_AGENT_TOOLS } from './types.js';
 import type { Adapter } from '../adapters/types.js';
 import { addWorktree, applyBranch, branchDiff, commitWorktree, createDisposableRepo, headOf, mergeInto, predictConflicts } from '../git/workspace.js';
 import { lastRuntimeError } from '../adapters/detect.js';
+import { APIS } from './providers.js';
 
 const HEX = /^#[0-9a-f]{6}$/i;
 /** Only known values; anything else is dropped (the look is rendered into SVG). */
@@ -31,12 +34,34 @@ export class BadRequest extends Error {
   status = 400;
 }
 
+export interface SecretSource {
+  get(name: string): Promise<string | undefined>;
+  has(name: string): Promise<boolean>;
+}
+
+/** Which provider may read which vault entry. Nothing else (agents, MCP, CLI, UI) can read a secret back. */
+export const SECRET_FOR: Partial<Record<ProviderId, string[]>> = {
+  'gemini-cli': ['gemini-api-key'],
+  ...Object.fromEntries(APIS.map(([id]) => [id, [id+'-key', id+'-model']])),
+};
+
+export function deliveryIssue(t: Task, result: TaskResult): string | undefined {
+  if (t.role === 'testes' && t.dependsOn.length && result.tests && !result.tests.passed)
+    return result.tests.count === 0 ? 'A verificação conjunta não encontrou testes.' : 'A verificação conjunta falhou. Confira o resultado dos testes.';
+  const expectsFiles = t.role === 'implementacao' || (t.role === 'testes' && !t.dependsOn.length) ||
+    (t.requiredTools?.includes('fs.write') && t.role !== 'testes' && /escreva|salve|crie|grave|\.md\b/i.test(t.prompt));
+  if (expectsFiles && !result.files.length) return 'O agente encerrou sem gravar os arquivos pedidos. Confira o resumo e as permissões de escrita.';
+  return undefined;
+}
+
 export interface ServiceConfig {
   adapters: Partial<Record<ProviderId, Adapter>>;
   /** Base URL of the daemon API, handed to sessions with scoped tokens. */
   url?: string;
   /** How a session launches the JL CON MCP server (stdio). */
   mcp?: { command: string; args: string[] };
+  /** OS vault (Electron safeStorage in the app). Values never enter state, events or logs. */
+  secrets?: SecretSource;
   desk?: { click: (agentName: string, window: string, target: string) => Promise<{ ok: boolean; reply: string; handle?: string; startedAt: string; endedAt: string }> };
   tickMs?: number;
 }
@@ -105,8 +130,92 @@ export class Service {
     return this.store.state;
   }
 
+  /** Vault reader limited to the entries this provider is allowed to use (SECRET_FOR). */
+  secretReader(provider: ProviderId) {
+    return async (name: string) => (SECRET_FOR[provider]?.includes(name) ? this.cfg.secrets?.get(name) : undefined);
+  }
+  hasSecret(name: string) {
+    return this.cfg.secrets?.has(name) ?? Promise.resolve(false);
+  }
+
+  /** How an AI CLI launches the JL CON MCP server (stdio). */
+  mcpLaunchBase() {
+    return this.cfg.mcp;
+  }
+
+  /** In-memory session tokens first, then the per-CLI tokens created by "Conectar MCP" (matched by hash). */
+  resolvePrincipal(token: string | undefined): Principal | undefined {
+    const p = this.tokens.resolve(token);
+    if (p?.role === 'agent') return this.activeSession(p) ? p : undefined;
+    if (p || !token) return p;
+    const h = crypto.createHash('sha256').update(token).digest('hex');
+    const c = (this.state.clients ?? []).find((x) => crypto.timingSafeEqual(Buffer.from(x.tokenHash, 'hex'), Buffer.from(h, 'hex')));
+    return c ? { role: 'operator', name: c.name, bound: true } : undefined;
+  }
+
+  /** A stale token cannot be reused, even if the same task is restarted by the same agent. */
+  private activeSession(p: Principal): Session | undefined {
+    if (!p.sessionId || !p.taskId || !p.agentId || !p.missionId) return;
+    const t = this.state.tasks.find((x) => x.id === p.taskId && x.sessionId === p.sessionId);
+    if (!t || t.status !== 'running' || t.missionId !== p.missionId || t.agentId !== p.agentId) return;
+    if (!this.state.missions.some((m) => m.id === p.missionId && m.status === 'running')) return;
+    return this.state.sessions.find((s) => s.id === p.sessionId && s.taskId === t.id && s.agentId === t.agentId && s.missionId === t.missionId && s.status === 'running');
+  }
+
+  assertLivePrincipal(p: Principal): void {
+    if (p.role === 'agent' && (!this.tokens.isCurrent(p) || !this.activeSession(p))) throw new PermissionError('inactive agent session');
+  }
+
+  /** New identity token for one AI CLI (replaces its previous one). Only the owner can do this. */
+  issueClientToken(p: Principal, provider: string, name: string): string {
+    assertCan(p, 'secrets');
+    if (!/^ai:[a-z]+$/.test(name)) throw new BadRequest('identidade inválida');
+    const token = 'jlc_' + crypto.randomBytes(24).toString('hex');
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    this.state.clients = [...(this.state.clients ?? []).filter((c) => c.provider !== provider), { provider, name, tokenHash, createdAt: now() }];
+    this.store.save();
+    this.store.emit({ kind: 'permission', action: 'client_connected', measured: true, data: { provider, name, by: p.name } });
+    return token;
+  }
+
+  revokeClient(p: Principal, provider: string) {
+    assertCan(p, 'secrets');
+    this.state.clients = (this.state.clients ?? []).filter((c) => c.provider !== provider);
+    this.store.save();
+    this.store.emit({ kind: 'permission', action: 'client_disconnected', measured: true, data: { provider, by: p.name } });
+  }
+
   adapterFor(provider: ProviderId): Adapter | undefined {
     return this.cfg.adapters[provider];
+  }
+
+  private assertProvider(provider: unknown) {
+    if (provider !== undefined && !this.cfg.adapters[provider as ProviderId]) throw new BadRequest(`provedor sem executor nesta JL CON: ${String(provider)}`);
+  }
+
+  // ───────────────────────── "Aceitar tudo" (owner opt-in) ─────────────────────────
+
+  /** On = reassignment proposals with a same-permission substitute are accepted, desktop requests are granted
+   *  for exactly the windows the agent named, and the Integrations scan/MCP connect run without a click.
+   *  Never: publishing, messages, transactions, keys outside the vault, or anyone widening their own permissions. */
+  autoApprove(): boolean {
+    return this.state.settings.autoApprove?.enabled === true;
+  }
+
+  setAutoApprove(p: Principal, enabled: boolean) {
+    assertCan(p, 'settings'); // owner only: the UI or the paired web page, never an AI client
+    this.state.settings.autoApprove = enabled ? { enabled: true, by: p.name, since: now() } : { enabled: false, by: p.name, since: now() };
+    if (!enabled) {
+      // Turning it off takes back what it gave: every desktop grant it approved is revoked now.
+      for (const g of this.state.grants.filter((x) => x.autoGranted && (x.status === 'granted' || x.status === 'pending'))) {
+        g.status = 'revoked';
+        g.decidedAt = now();
+        this.store.emit({ kind: 'permission', action: 'desk_revoked', missionId: g.missionId, agentId: g.agentId, measured: true, data: { grantId: g.id, windows: g.windows, by: p.name, reason: 'Aceitar tudo desligado' } });
+      }
+    }
+    this.store.save();
+    this.store.emit({ kind: 'permission', action: enabled ? 'auto_approve_on' : 'auto_approve_off', measured: true, data: { by: p.name } });
+    return this.state.settings;
   }
 
   // ───────────────────────── agents ─────────────────────────
@@ -117,17 +226,32 @@ export class Service {
     return a;
   }
 
+  /** Missing filters mean "my mission" for an agent. Only the UI and operators may read globally. */
+  readScope(p: Principal, missionId?: string): string | undefined {
+    assertCan(p, 'read', { missionId });
+    if (p.role !== 'agent') return missionId;
+    if (!this.agent(p.agentId!).tools.includes('jlcon.read')) throw new PermissionError('agent has no jlcon.read tool');
+    return p.missionId;
+  }
+
   listAgents(p: Principal, floor?: string): AgentProfile[] {
-    assertCan(p, 'read');
-    return this.state.agents.filter((a) => !floor || a.floor === floor);
+    const scope = this.readScope(p);
+    const members = scope ? new Set(this.state.tasks.filter((t) => t.missionId === scope).map((t) => t.agentId)) : undefined;
+    return this.state.agents.filter((a) => (!floor || a.floor === floor) && (!members || members.has(a.id) || a.id === p.agentId));
+  }
+
+  readAgent(p: Principal, id: string): AgentProfile {
+    const agent = this.listAgents(p).find((a) => a.id === id || a.name.toLowerCase() === id.toLowerCase());
+    if (!agent) throw new NotFound('agent not found in scope');
+    return agent;
   }
 
   listTeams(p: Principal) {
-    assertCan(p, 'read');
+    const scope = this.readScope(p);
     const floors = new Map<string, { floor: string; agents: string[]; missions: string[] }>();
     const get = (f: string) => floors.get(f) ?? (floors.set(f, { floor: f, agents: [], missions: [] }).get(f)!);
-    for (const a of this.state.agents) get(a.floor).agents.push(a.id);
-    for (const m of this.state.missions) get(m.floor).missions.push(m.id);
+    for (const a of this.listAgents(p)) get(a.floor).agents.push(a.id);
+    for (const m of this.state.missions) if (!scope || m.id === scope) get(m.floor).missions.push(m.id);
     return [...floors.values()];
   }
 
@@ -136,6 +260,7 @@ export class Service {
     if (!input.name?.trim()) throw new BadRequest('name required');
     if (this.state.agents.some((a) => a.name.toLowerCase() === input.name.trim().toLowerCase())) throw new BadRequest(`agent "${input.name}" already exists`);
     const tools = this.validTools(input.tools ?? ['fs.write', 'shell', 'jlcon.read']);
+    this.assertProvider(input.provider);
     const a: AgentProfile = {
       id: newId('ag'),
       name: input.name.trim(),
@@ -168,6 +293,9 @@ export class Service {
     const a = this.agent(id);
     const permissionBearing = patch.tools !== undefined || patch.provider !== undefined || patch.model !== undefined;
     assertCan(p, permissionBearing ? 'agent.edit.tools' : 'agent.edit');
+    this.assertProvider(patch.provider);
+    // Agents created by an AI identity belong to it: another AI (or a header-labelled operator) can't edit them.
+    if (p.role === 'operator' && a.createdBy.startsWith('ai:') && a.createdBy !== p.name) throw new PermissionError(`o agente "${a.name}" pertence a ${a.createdBy}; só ele ou o dono podem editá-lo`);
     const editable: (keyof AgentProfile)[] = ['name', 'role', 'description', 'story', 'avatar', 'color', 'floor', 'provider', 'model', 'tools', 'look'];
     for (const k of editable) {
       if (patch[k] === undefined) continue;
@@ -195,6 +323,7 @@ export class Service {
     input: { title: string; goal: string; floor?: string; limits?: Partial<MissionLimits>; seed?: Record<string, string>; testCommand?: string[] },
   ): Promise<Mission> {
     assertCan(p, 'mission.create');
+    if (input.testCommand !== undefined) assertVerificationCommand(input.testCommand);
     const id = newId('ms');
     const repoPath = path.join(this.store.dir, 'workspaces', id, 'repo');
     await createDisposableRepo(repoPath, input.seed ?? { 'README.md': `# ${input.title}\n\n${input.goal}\n` });
@@ -284,6 +413,9 @@ export class Service {
   ): Task {
     const isDelegation = p.role === 'agent' || !!input.parentTaskId;
     assertCan(p, isDelegation ? 'task.delegate' : 'task.assign', { missionId: input.missionId });
+    for (const step of input.script ?? []) {
+      if ('run' in step) assertVerificationCommand([step.run.command, ...step.run.args]);
+    }
     const m = this.mission(input.missionId);
     if (m.status === 'cancelled' || m.status === 'done') throw new BadRequest(`mission is ${m.status}`);
     const agent = this.agent(input.agentId);
@@ -292,10 +424,16 @@ export class Service {
     if (p.role === 'agent') {
       const self = this.agent(p.agentId!);
       if (!self.tools.includes('jlcon.delegate')) throw new PermissionError(`${self.name} has no jlcon.delegate tool`);
-      const parent = this.state.tasks.find((t) => t.agentId === p.agentId && t.missionId === m.id && t.status === 'running');
-      parentTaskId = parent?.id ?? parentTaskId;
+      if (p.sessionId && !this.activeSession(p)) throw new PermissionError('inactive agent session');
+      if (input.script !== undefined) throw new PermissionError('agents cannot delegate executable scripts');
+      if (!this.state.tasks.some((t) => t.missionId === m.id && t.agentId === agent.id)) throw new PermissionError('delegate must be a member of the mission');
+      parentTaskId = p.taskId;
     }
-    if (parentTaskId) depth = this.task(parentTaskId).depth + 1;
+    if (parentTaskId) {
+      const parent = this.task(parentTaskId);
+      if (parent.missionId !== m.id) throw new BadRequest('parent from another mission');
+      depth = parent.depth + 1;
+    }
     if (depth > m.limits.maxDelegationDepth) throw new BadRequest(`delegation depth ${depth} exceeds limit ${m.limits.maxDelegationDepth}`);
     const count = this.state.tasks.filter((t) => t.missionId === m.id).length;
     if (count >= m.limits.maxTasks) throw new BadRequest(`mission task limit ${m.limits.maxTasks} reached`);
@@ -427,11 +565,11 @@ export class Service {
     const agent = this.agent(t.agentId);
     const adapter = this.cfg.adapters[agent.provider];
     const slug = agent.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-    const branch = `jlcon/${slug}-${t.id}`;
-    const sessionDir = path.join(this.store.dir, 'workspaces', m.id, 'sessions', t.id);
-    const workdir = path.join(this.store.dir, 'workspaces', m.id, 'worktrees', `${slug}-${t.id}`);
+    const sessionId = newId('ss');
+    const branch = `jlcon/${slug}-${sessionId}`;
+    const workdir = path.join(this.store.dir, 'workspaces', m.id, 'worktrees', `${slug}-${sessionId}`);
     const s: Session = {
-      id: newId('ss'),
+      id: sessionId,
       taskId: t.id,
       missionId: m.id,
       agentId: agent.id,
@@ -443,14 +581,24 @@ export class Service {
       startedAt: now(),
     };
     t.sessionId = s.id;
+    const sessionDir = path.join(this.store.dir, 'workspaces', m.id, 'sessions', s.id);
     this.state.sessions.push(s);
     const base = { missionId: m.id, sessionId: s.id, agentId: agent.id, taskId: t.id, simulated: s.simulated };
     const ctl = new AbortController();
     this.running.set(t.id, { abort: ctl });
-    let tokenIssued = false;
+    const tokenFile = path.join(sessionDir, 'token');
+    const revokeSession = () => {
+      this.tokens.revokeWhere((pr) => pr.role === 'agent' && pr.sessionId === s.id);
+      try {
+        fs.rmSync(tokenFile, { force: true });
+      } catch {
+        // A Windows file lock can delay deletion. The credential is already invalid in memory.
+      }
+    };
+    ctl.signal.addEventListener('abort', revokeSession, { once: true });
     let baseCommit: string | undefined;
     try {
-      if (!adapter) throw new Error(`no adapter for provider ${agent.provider}`);
+      if (!adapter) throw new Error(`o provedor ${agent.provider} não tem executor nesta JL CON (troque o provedor do agente)`);
       fs.mkdirSync(sessionDir, { recursive: true });
       await addWorktree(m.repoPath, workdir, branch);
       const depBranches = t.dependsOn.map((d) => this.task(d).result).filter((r) => r?.commit).map((r) => r!.branch!);
@@ -460,13 +608,16 @@ export class Service {
         if (mr.conflict) throw new Error(`conflito ao juntar dependências: ${mr.conflict}`);
       }
       baseCommit = await headOf(workdir);
-      // Scoped identity for this session: only its own agent+mission, never other agents' keys.
+      // Cancellation can arrive during Git setup, before any token or child process exists.
+      if (ctl.signal.aborted) {
+        t.status = this.running.get(t.id)?.reason ?? 'cancelled';
+        return;
+      }
+      // A token belongs to this run only, never the next run of the same task.
       let jlconMcp: { command: string; args: string[]; env: Record<string, string> } | undefined;
       if (this.cfg.url) {
-        const token = this.tokens.issue({ role: 'agent', name: `agent:${agent.name}`, agentId: agent.id, missionId: m.id });
-        tokenIssued = true;
-        const tokenFile = path.join(sessionDir, 'token');
-        fs.writeFileSync(tokenFile, token, { mode: 0o600 });
+        const token = this.tokens.issue({ role: 'agent', name: `agent:${agent.name}`, agentId: agent.id, missionId: m.id, taskId: t.id, sessionId: s.id });
+        fs.writeFileSync(tokenFile, token, { mode: 0o600, flag: 'wx' });
         jlconMcp = { command: this.cfg.mcp?.command ?? process.execPath, args: this.cfg.mcp?.args ?? [], env: { JLCON_URL: this.cfg.url, JLCON_TOKEN_FILE: tokenFile, JLCON_CLIENT: `session:${agent.name}`, ELECTRON_RUN_AS_NODE: '1' } };
       }
       s.status = 'running';
@@ -479,22 +630,25 @@ export class Service {
         workdir,
         prompt,
         jlconMcp,
+        secret: this.secretReader(agent.provider),
         signal: ctl.signal,
         onEvent: (e) => {
           if (e.kind === 'session' && e.action === 'process') s.pid = Number(e.data.pid);
           this.store.emit({ ...base, kind: e.kind, action: e.action, measured: e.measured ?? !s.simulated, data: e.data });
         },
       });
+      revokeSession();
       s.providerSessionId = outcome.providerSessionId;
       const reason = this.running.get(t.id)?.reason;
       // Measure what actually changed (git), regardless of what the provider claims.
-      const commit = await commitWorktree(workdir, `${agent.name}: ${t.title}`);
+      await commitWorktree(workdir, `${agent.name}: ${t.title}`);
       const diff = await branchDiff(m.repoPath, branch, baseCommit);
+      const commit = diff.files.length ? await headOf(workdir) : undefined;
       // Only verify sessions that finished cleanly: a failed/interrupted session has nothing to verify.
       const sessionOk = !reason && !outcome.error && outcome.exitCode === 0;
       const tests = m.testCommand && sessionOk ? await this.runTests(workdir, m.testCommand) : undefined;
       const result: TaskResult = {
-        summary: outcome.summary,
+        summary: redact(outcome.summary),
         exitCode: outcome.exitCode,
         files: diff.files,
         linesAdded: diff.files.reduce((n, f) => n + f.added, 0),
@@ -507,12 +661,16 @@ export class Service {
         base: baseCommit,
       };
       t.result = result;
+      const issue = deliveryIssue(t, result);
       if (reason === 'paused') t.status = 'paused';
       else if (reason === 'cancelled') t.status = 'cancelled';
       else if (outcome.error || outcome.exitCode !== 0) {
         t.status = 'failed';
-        t.error = outcome.error ?? `exit code ${outcome.exitCode}`;
+        t.error = redact(outcome.error ?? `exit code ${outcome.exitCode}`);
         lastRuntimeError.set(agent.provider, t.error.slice(0, 160));
+      } else if (issue) {
+        t.status = 'failed';
+        t.error = issue;
       } else {
         t.status = 'done';
         lastRuntimeError.delete(agent.provider);
@@ -520,14 +678,15 @@ export class Service {
       this.store.emit({ ...base, kind: 'result', action: t.status, measured: true, data: { summary: result.summary.slice(0, 2000), error: t.error, files: result.files.length, linesAdded: result.linesAdded, linesRemoved: result.linesRemoved, tests: tests ? { passed: tests.passed, command: tests.command } : undefined, usage: result.usage, commit } });
     } catch (err) {
       t.status = 'failed';
-      t.error = String((err as Error).message ?? err);
+      t.error = redact(String((err as Error).message ?? err));
       this.store.emit({ ...base, kind: 'result', action: 'failed', measured: true, data: { error: t.error } });
     } finally {
       t.endedAt = now();
       s.status = 'ended';
       s.endedAt = now();
       this.running.delete(t.id);
-      if (tokenIssued) this.tokens.revokeWhere((pr) => pr.agentId === agent.id && pr.missionId === m.id && !this.state.tasks.some((x) => x.agentId === agent.id && x.status === 'running'));
+      ctl.signal.removeEventListener('abort', revokeSession);
+      revokeSession();
       this.store.emit({ ...base, kind: 'session', action: 'ended', measured: true, data: { status: t.status } });
       this.store.save();
       void this.tick();
@@ -550,16 +709,15 @@ export class Service {
   }
 
   private runTests(cwd: string, cmd: string[]): Promise<NonNullable<TaskResult['tests']>> {
-    const [bin, ...args] = cmd;
-    const command = bin === 'node' ? process.execPath : bin;
+    const { command, args, env } = verificationSpec(cwd, cmd);
     return new Promise((resolve) =>
-      execFile(command, args, { cwd, timeout: 120000, windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }, (err, stdout, stderr) =>
+      execFile(command, args, { cwd, timeout: 120000, windowsHide: true, env }, (err, stdout, stderr) =>
         {
           const output = String(stderr) + String(stdout); // summary (stdout) last so it survives truncation
           const m = output.match(/(?:ℹ|#) tests (\d+)/);
           const count = m ? Number(m[1]) : undefined;
           // 0 tests is not a pass: nothing was verified.
-          resolve({ command: cmd.join(' '), passed: !err && count !== 0, count, output: output.slice(-4000), ranBy: 'jlcon' });
+          resolve({ command: cmd.join(' '), passed: !err && count !== undefined && count > 0, count, output: redact(output).slice(-4000), ranBy: 'jlcon' });
         },
       ),
     );
@@ -568,14 +726,14 @@ export class Service {
   // ───────────────────────── review ─────────────────────────
 
   async taskDiff(p: Principal, taskId: string) {
-    assertCan(p, 'read');
     const t = this.task(taskId);
+    this.readScope(p, t.missionId);
     if (!t.result?.branch) return { files: [], patch: '' };
     return branchDiff(this.mission(t.missionId).repoPath, t.result.branch, t.result.base);
   }
 
   async conflicts(p: Principal, missionId: string) {
-    assertCan(p, 'read');
+    this.readScope(p, missionId);
     const m = this.mission(missionId);
     const branches = this.state.tasks.filter((t) => t.missionId === missionId && t.status === 'done' && t.result?.commit).map((t) => t.result!.branch!);
     return predictConflicts(m.repoPath, branches);
@@ -596,7 +754,8 @@ export class Service {
   requestDesk(p: Principal, input: { missionId: string; agentId: string; windows: string[]; reason: string }): DeskGrant {
     assertCan(p, 'desk.request', { missionId: input.missionId });
     if (p.role === 'agent' && p.agentId !== this.agent(input.agentId).id) throw new PermissionError('agents may only request desktop access for themselves');
-    if (!input.windows?.length) throw new BadRequest('list the exact window titles');
+    if (p.role === 'agent' && !this.agent(p.agentId!).tools.includes('desk.request')) throw new PermissionError('agent has no desk.request tool');
+    if (!Array.isArray(input.windows) || !input.windows.length || !input.windows.every((w) => typeof w === 'string' && w.trim())) throw new BadRequest('list the exact window titles');
     const g: DeskGrant = {
       id: newId('dg'),
       missionId: this.mission(input.missionId).id,
@@ -607,9 +766,19 @@ export class Service {
       requestedBy: p.name,
       createdAt: now(),
     };
+    g.windows = [...new Set(input.windows.map((w) => w.trim()))]; // exact titles only, no patterns
     this.state.grants.push(g);
     this.store.save();
     this.store.emit({ kind: 'permission', action: 'desk_requested', missionId: g.missionId, agentId: g.agentId, measured: true, data: { grantId: g.id, windows: g.windows, reason: g.reason, by: p.name } });
+    // "Aceitar tudo": only a live agent session asking for itself, on a running mission. Its own windows, nothing more.
+    const live = p.role === 'agent' && p.agentId === g.agentId && this.state.tasks.some((t) => t.agentId === g.agentId && t.missionId === g.missionId && t.status === 'running');
+    if (this.autoApprove() && live && this.mission(g.missionId).status === 'running') {
+      g.status = 'granted';
+      g.autoGranted = true;
+      g.decidedAt = now();
+      this.store.save();
+      this.store.emit({ kind: 'permission', action: 'desk_granted', missionId: g.missionId, agentId: g.agentId, measured: true, data: { grantId: g.id, windows: g.windows, by: 'auto:aceitar-tudo' } });
+    }
     return g;
   }
 
@@ -628,12 +797,16 @@ export class Service {
   async deskAct(p: Principal, input: { window: string; action: 'click'; target: string }) {
     assertCan(p, 'desk.act', { agentId: p.agentId });
     const agent = this.agent(p.agentId!);
-    const grant = this.state.grants.find((g) => g.agentId === agent.id && g.missionId === p.missionId && g.status === 'granted' && g.windows.includes(input.window));
-    const base = { missionId: p.missionId, agentId: agent.id };
+    const grant = this.state.grants.find((g) => g.agentId === agent.id && g.missionId === p.missionId && g.status === 'granted' && Array.isArray(g.windows) && g.windows.includes(input.window));
+    const session = this.activeSession(p);
+    const base = { missionId: p.missionId, agentId: agent.id, taskId: p.taskId, sessionId: p.sessionId, simulated: session?.simulated };
     if (!grant) {
       this.store.emit({ ...base, kind: 'desk', action: 'refused', measured: true, data: { window: input.window, target: input.target, reason: 'sem autorização para esta janela' } });
       throw new PermissionError(`no desktop grant for window "${input.window}"`);
     }
+    this.assertLivePrincipal(p);
+    if (!agent.tools.includes('desk.request')) throw new PermissionError('agent has no desk.request tool');
+    if (input.action !== 'click' || typeof input.target !== 'string' || !input.target.trim()) throw new BadRequest('a named click target is required');
     if (!this.cfg.desk) throw new BadRequest('desktop control not available on this machine');
     const r = await this.cfg.desk.click(agent.name, input.window, input.target);
     this.store.emit({ ...base, kind: 'desk', action: r.ok ? 'click' : 'click_failed', measured: true, data: { window: input.window, handle: r.handle, target: input.target, reply: r.reply, startedAt: r.startedAt, endedAt: r.endedAt, cursor: agent.name, color: agent.color } });
@@ -643,7 +816,7 @@ export class Service {
   // ───────────────────────── progress ─────────────────────────
 
   progress(p: Principal, missionId?: string) {
-    assertCan(p, 'read', { missionId });
+    missionId = this.readScope(p, missionId);
     const missions = this.state.missions.filter((m) => !missionId || m.id === missionId);
     return missions.map((m) => {
       const tasks = this.state.tasks.filter((t) => t.missionId === m.id);
@@ -657,10 +830,10 @@ export class Service {
   }
 
   metrics(p: Principal, missionId?: string): AgentMetrics[] {
-    assertCan(p, 'read', { missionId });
+    missionId = this.readScope(p, missionId);
     const nowMs = Date.now();
     const events = this.store.events({ missionId, limit: 5000 });
-    return this.state.agents.map((a) => {
+    return this.listAgents(p).map((a) => {
       const tasks = this.state.tasks.filter((t) => t.agentId === a.id && (!missionId || t.missionId === missionId));
       const running = tasks.find((t) => t.status === 'running');
       let activeMs = 0;

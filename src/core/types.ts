@@ -172,6 +172,8 @@ export interface DeskGrant {
   requestedBy: string;
   createdAt: string;
   decidedAt?: string;
+  /** granted automatically by "Aceitar tudo" (only the windows the agent named) */
+  autoGranted?: boolean;
 }
 
 export interface ChatMessage {
@@ -238,7 +240,14 @@ export interface State {
   tasks: Task[];
   sessions: Session[];
   grants: DeskGrant[];
-  settings: { maxGlobalSessions: number };
+  settings: {
+    maxGlobalSessions: number;
+    toolPaths?: Record<string, string>;
+    /** "Aceitar tudo" (owner opt-in, off by default). Missing = off. */
+    autoApprove?: { enabled: boolean; by?: string; since?: string };
+  };
+  /** AI CLIs connected through "Conectar MCP": one operator identity each (only the token hash is kept). */
+  clients?: { provider: string; name: string; tokenHash: string; createdAt: string; auto?: boolean; backup?: string }[];
 }
 
 export type Role = 'owner' | 'operator' | 'agent';
@@ -248,4 +257,8 @@ export interface Principal {
   name: string; // client label for the audit trail
   agentId?: string; // for role=agent
   missionId?: string; // for role=agent
+  taskId?: string; // set by the daemon, never supplied by the client
+  sessionId?: string; // each run of a task has a different session
+  /** Identity bound to a per-CLI token ("ai:gemini", …): its name can't be overridden by a header. */
+  bound?: boolean;
 }

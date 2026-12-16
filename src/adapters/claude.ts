@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import { redact } from '../core/store.js';
 import type { Adapter, AdapterEvent, RunContext, RunOutcome } from './types.js';
 import { runJsonl } from './process.js';
 import { locateClaude } from './locate.js';
@@ -32,40 +31,45 @@ export function mapClaudeEvent(o: Record<string, unknown>): (AdapterEvent | { se
   return [];
 }
 
+function claudeError(text: string) {
+  if (/not logged in|authentication|api.?key|unauthorized|login required|401\b|403\b/i.test(text))
+    return 'O Claude Code não confirmou o acesso. Confira o login da CLI com claude auth status.';
+  if (/quota|credit|rate.?limit|usage limit|429\b/i.test(text)) return 'O Claude Code informou um limite de uso ou crédito.';
+  if (/unknown option|unrecognized|invalid option/i.test(text)) return 'A versão do Claude Code não aceitou o modo restrito. Atualize a CLI.';
+  return undefined;
+}
+
 export const claudeAdapter: Adapter = {
   id: 'claude-code',
   simulated: false,
   async run(ctx: RunContext): Promise<RunOutcome> {
     const bin = locateClaude();
-    if (!bin) return { exitCode: null, summary: '', error: 'Claude Code CLI not found' };
-    const args = [
-      ...bin.prefixArgs,
-      '-p',
-      '--output-format',
-      'stream-json',
-      '--verbose',
-      '--permission-mode',
-      'acceptEdits',
-      '--allowedTools',
-      'Read',
-      'Edit',
-      'Write',
-      'Glob',
-      'Grep',
-      'Bash(node:*)',
-      'Bash(git status:*)',
-      'Bash(git diff:*)',
-      'mcp__jlcon',
+    if (!bin) return { exitCode: null, summary: '', error: 'Claude Code CLI não encontrado.' };
+    if (ctx.signal.aborted) return { exitCode: null, summary: '', error: 'Sessão cancelada.' };
+    const tools = ctx.agent.tools;
+    // --tools controls availability, whereas --allowedTools only controls prompts.
+    // Restricted file tools are confined to the worktree. The daemon runs the approved
+    // verifier separately. Never add Bash or PowerShell to the restricted tool list.
+    const builtin = tools.includes('fs.write') ? ['Read', 'Glob', 'Grep', 'Edit', 'Write'] : [];
+    const mcp = [
+      ...(tools.includes('jlcon.read') ? ['whoami', 'get_progress', 'get_metrics', 'get_events', 'read_delivery'] : []),
+      ...(tools.includes('jlcon.delegate') ? ['assign_task'] : []),
+      ...(tools.includes('desk.request') ? ['request_desktop_access', 'desktop_click'] : []),
     ];
+    const args = [...bin.prefixArgs, '-p', '--output-format', 'stream-json', '--verbose', '--restricted',
+      '--strict-mcp-config', '--no-session-persistence', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
+      '--tools', builtin.join(',')];
+    const allow = [...builtin];
+    if (ctx.jlconMcp && mcp.length) {
+      // Inline configuration contains a path to the scoped token, never its value.
+      // No shared .mcp file remains after cancellation or a failed launch.
+      args.push('--mcp-config', JSON.stringify({ mcpServers: { jlcon: ctx.jlconMcp } }));
+      allow.push(...mcp.map((name) => `mcp__jlcon__${name}`));
+    } else args.push('--safe-mode');
+    if (allow.length) args.push('--allowedTools', allow.join(','));
     if (ctx.agent.model) args.push('--model', ctx.agent.model);
-    if (ctx.jlconMcp) {
-      const cfg = path.join(ctx.workdir, '..', `.mcp-${ctx.task.id}.json`);
-      fs.writeFileSync(cfg, JSON.stringify({ mcpServers: { jlcon: { command: ctx.jlconMcp.command, args: ctx.jlconMcp.args, env: ctx.jlconMcp.env } } }), { mode: 0o600 });
-      args.push('--mcp-config', cfg, '--strict-mcp-config');
-    }
-    let session: string | undefined;
-    let summary = '';
-    let error: string | undefined;
+    let session: string | undefined, hint: string | undefined;
+    let summary = '', failure = false, received = false;
     let usage: Record<string, number> | undefined;
     const res = await runJsonl(
       { command: bin.command, args, cwd: ctx.workdir, stdin: ctx.prompt },
@@ -75,17 +79,25 @@ export const claudeAdapter: Adapter = {
           if ('session' in m) session = m.session;
           else if ('result' in m) {
             const r = m.result;
-            summary = String(r.result ?? summary);
-            if (r.is_error) error = String(r.result ?? r.subtype);
-            const u = (r.usage ?? {}) as Record<string, number>;
-            usage = { input_tokens: u.input_tokens, output_tokens: u.output_tokens };
+            received = true;
+            failure = failure || !!r.is_error || r.subtype !== 'success';
+            if (failure) hint ??= claudeError(String(r.result ?? '') + ' ' + String(r.errors ?? ''));
+            else if (typeof r.result === 'string') summary = redact(r.result.trim());
+            const u = (r.usage ?? {}) as Record<string, unknown>;
+            usage = {};
+            for (const k of ['input_tokens', 'output_tokens']) if (typeof u[k] === 'number') usage[k] = u[k];
             if (typeof r.total_cost_usd === 'number') usage.cost_usd_reported = r.total_cost_usd;
-          } else ctx.onEvent(m);
+          } else if (m.action === 'message') hint ??= claudeError(String(m.data.text));
+          else ctx.onEvent(m);
         }
       },
-      (line, stream) => stream === 'stderr' && ctx.onEvent({ kind: 'action', action: 'stderr', data: { line: line.slice(0, 400) } }),
-      (pid) => ctx.onEvent({ kind: 'session', action: 'process', data: { pid, binary: bin.path } }),
+      (line) => { hint ??= claudeError(line); },
+      (pid) => ctx.onEvent({ kind: 'session', action: 'process', data: { pid, binary: bin.path, mode: 'restrito, sem shell direto' } }),
     );
-    return { exitCode: res.exitCode, summary, providerSessionId: session, usage, error, pid: res.pid };
+    const error = ctx.signal.aborted ? 'Sessão cancelada.' : failure || !received || res.exitCode !== 0 || !summary
+      ? hint ?? 'Claude Code não entregou uma resposta final válida. Verifique a autenticação e o modo restrito da CLI.'
+      : undefined;
+    if (!error) ctx.onEvent({ kind: 'action', action: 'message', data: { text: summary.slice(0, 4000) } });
+    return { exitCode: res.exitCode, summary: error ? '' : summary, providerSessionId: session, usage, error, pid: res.pid };
   },
 };

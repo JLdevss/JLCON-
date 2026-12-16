@@ -1,6 +1,31 @@
 import type { Adapter, AdapterEvent, RunContext, RunOutcome } from './types.js';
 import { runJsonl } from './process.js';
 import { locateCodex } from './locate.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+/**
+ * On Windows, Codex only enforces `workspace-write` through its Windows sandbox, which is switched on by
+ * `[windows] sandbox = "elevated" | "unelevated"` in the user's ~/.codex/config.toml. Because sessions run with
+ * `--ignore-user-config`, that line would be dropped and Codex falls back to read-only ("blocked by policy").
+ * We pass the user's own sandbox mode back explicitly — nothing else from their config, and never a bypass.
+ */
+export function codexWindowsSandbox(configText?: string): string | undefined {
+  const override = process.env.JLCON_CODEX_WINDOWS_SANDBOX;
+  if (configText === undefined && (override === 'elevated' || override === 'unelevated')) return override;
+  let text = configText;
+  if (text === undefined) {
+    try {
+      text = fs.readFileSync(path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'config.toml'), 'utf8');
+    } catch {
+      return undefined;
+    }
+  }
+  const section = /^\[windows\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(text)?.[1] ?? '';
+  const mode = /^\s*sandbox\s*=\s*["'](elevated|unelevated)["']/m.exec(section)?.[1];
+  return mode;
+}
 
 /**
  * Codex CLI adapter — `codex exec --json` (verified against codex-cli 0.171.0 `exec --help`).
@@ -49,8 +74,13 @@ export const codexAdapter: Adapter = {
   async run(ctx: RunContext): Promise<RunOutcome> {
     const bin = locateCodex();
     if (!bin) return { exitCode: null, summary: '', error: 'Codex CLI not found' };
-    const args = [...bin.prefixArgs, 'exec', '--json', '--ignore-user-config', '-s', 'workspace-write', '-C', ctx.workdir];
+    const mode = ctx.agent.tools.includes('fs.write') ? 'workspace-write' : 'read-only';
+    const args = [...bin.prefixArgs, 'exec', '--json', '--ephemeral', '--ignore-user-config', '-s', mode, '-C', ctx.workdir];
     if (ctx.agent.model) args.push('-m', ctx.agent.model);
+    const winSandbox = process.platform === 'win32' ? codexWindowsSandbox() : undefined;
+    if (winSandbox) args.push('-c', `windows.sandbox=${toml(winSandbox)}`);
+    else if (process.platform === 'win32')
+      ctx.onEvent({ kind: 'action', action: 'warning', data: { message: 'Sandbox do Windows do Codex não configurado ([windows] sandbox em ~/.codex/config.toml): o Codex vai rodar só-leitura e não conseguirá escrever arquivos.' } });
     if (ctx.jlconMcp) {
       args.push('-c', `mcp_servers.jlcon.command=${toml(ctx.jlconMcp.command)}`);
       args.push('-c', `mcp_servers.jlcon.args=[${ctx.jlconMcp.args.map(toml).join(',')}]`);

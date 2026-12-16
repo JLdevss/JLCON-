@@ -1,3 +1,4 @@
+import { apiAdapters } from '../adapters/api.js';
 // JL CON runtime: the process that executes agent sessions. Separate from the UI process.
 import http from 'node:http';
 import fs from 'node:fs';
@@ -5,7 +6,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { Store, jlconHome } from '../core/store.js';
-import { Service } from '../core/service.js';
+import { Service, type SecretSource } from '../core/service.js';
+import { geminiAdapter } from '../adapters/gemini.js';
+import { hermesAdapter } from '../adapters/hermes.js';
+import { grokAdapter } from '../adapters/grok.js';
 import { makeRpc } from './rpc.js';
 import { Manager } from '../core/manager.js';
 import { codexAdapter } from '../adapters/codex.js';
@@ -13,6 +17,10 @@ import { claudeAdapter } from '../adapters/claude.js';
 import { scriptedAdapter } from '../adapters/scripted.js';
 import { deskClick } from '../adapters/deskcrew.js';
 import { locateDeskcrew } from '../adapters/locate.js';
+import { applyToolPaths } from '../adapters/discover.js';
+export { SAMPLE_SEED, SAMPLE_ROLES } from '../core/sample.js';
+export { mergeInto, addWorktree } from '../git/workspace.js';
+export { verificationSpec } from '../adapters/verification.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -21,14 +29,37 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-const UI_FILES: Record<string, string> = { '': 'text/html; charset=utf-8', 'index.html': 'text/html; charset=utf-8', 'renderer.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8' };
+const UI_FILES: Record<string, string> = { '': 'text/html; charset=utf-8', 'index.html': 'text/html; charset=utf-8', 'renderer.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8', 'jl-mark.png': 'image/png' };
 const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-export async function startDaemon(opts: { home?: string; port?: number; ownerTokenFile?: string; web?: { dir: string } } = {}) {
+/** Vault reads go to the Electron main process over the fork IPC channel (the daemon never stores keys). */
+export function ipcSecrets(): SecretSource | undefined {
+  if (!process.send) return undefined;
+  let n = 0;
+  const ask = (name: string) =>
+    new Promise<string | undefined>((resolve) => {
+      const id = `s${++n}`;
+      const on = (m: { type?: string; id?: string; value?: string }) => {
+        if (m?.type !== 'secret' || m.id !== id) return;
+        process.off('message', on);
+        clearTimeout(t);
+        resolve(m.value);
+      };
+      const t = setTimeout(() => (process.off('message', on), resolve(undefined)), 5000);
+      process.on('message', on);
+      process.send!({ type: 'secret-get', id, name });
+    });
+  return { get: ask, has: async (name) => !!(await ask(name)) };
+}
+
+export async function startDaemon(opts: { home?: string; port?: number; ownerTokenFile?: string; web?: { dir: string }; secrets?: SecretSource; allowSimulated?: boolean } = {}) {
   const home = opts.home ?? jlconHome();
   const store = new Store(home);
+  applyToolPaths(store.state.settings.toolPaths);
   const svc = new Service(store, {
-    adapters: { 'codex-cli': codexAdapter, 'claude-code': claudeAdapter, simulated: scriptedAdapter },
+    // The scripted (non-AI) test provider exists only for automated tests and the UI tour, never in normal use.
+    adapters: { ...apiAdapters, 'codex-cli': codexAdapter, 'claude-code': claudeAdapter, 'gemini-cli': geminiAdapter, hermes: hermesAdapter, 'grok-build': grokAdapter, ...((opts.allowSimulated ?? process.env.JLCON_ALLOW_SIMULATED === '1') ? { simulated: scriptedAdapter } : {}) },
+    secrets: opts.secrets,
     desk: locateDeskcrew() ? { click: deskClick } : undefined,
   });
   const manager = new Manager(svc);
@@ -100,10 +131,11 @@ export async function startDaemon(opts: { home?: string; port?: number; ownerTok
       // Only loopback, and never from a browser page (no CORS, reject Origin headers).
       if (req.headers.origin) return send(403, { error: 'browser origins are not allowed' });
       const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
-      let principal = svc.tokens.resolve(token);
+      let principal = svc.resolvePrincipal(token);
       if (!principal) return send(401, { error: 'invalid token' });
       const client = String(req.headers['x-jlcon-client'] || '');
-      if (client && principal.role === 'operator') principal = { ...principal, name: client.slice(0, 60) };
+      // A header may label the generic local operator (audit trail) but can never claim an AI identity ("ai:…").
+      if (client && principal.role === 'operator' && !principal.bound) principal = { ...principal, name: client.replace(/^ai:/i, 'cli:').slice(0, 60) };
       if (req.method === 'POST' && req.url === '/api/rpc') {
         const body = await readBody(req);
         const { method, params } = JSON.parse(body || '{}');
@@ -162,8 +194,29 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 
 // Entry point when run as a process (`node dist/daemon.mjs`, or forked by Electron main).
 const isMain = !!process.argv[1] && /^daemon.(mjs|js|ts)$/.test(path.basename(process.argv[1]));
-if (isMain) {
-  startDaemon({ port: arg('--port') ? Number(arg('--port')) : undefined, ownerTokenFile: arg('--owner-token-file') }).then((d) => {
+/** Another live JL CON engine already using this data folder (app window or `npm run web`)? */
+export function otherDaemon(home = jlconHome()): { pid: number; url: string } | undefined {
+  try {
+    const cur = JSON.parse(fs.readFileSync(path.join(home, 'daemon.json'), 'utf8')) as { pid: number; url: string };
+    if (!cur.pid || cur.pid === process.pid) return undefined;
+    process.kill(cur.pid, 0); // throws if the process is gone
+    return { pid: cur.pid, url: cur.url };
+  } catch {
+    return undefined;
+  }
+}
+
+const other = isMain ? otherDaemon() : undefined;
+if (other) {
+  // Two engines on the same data would overwrite each other's state; refuse instead of corrupting it.
+  const message = `Outra JL CON (janela do app ou modo navegador) já está usando estes dados (processo ${other.pid}). Feche-a antes de abrir outra.`;
+  if (process.send) process.send({ type: 'error', message }, () => process.exit(3));
+  else {
+    console.error(message);
+    process.exit(3);
+  }
+} else if (isMain) {
+  startDaemon({ port: arg('--port') ? Number(arg('--port')) : undefined, ownerTokenFile: arg('--owner-token-file'), secrets: ipcSecrets() }).then((d) => {
     // When forked by the Electron main process, hand the owner token over IPC (never on disk).
     if (process.send) process.send({ type: 'ready', url: d.url, ownerToken: d.ownerToken });
     else console.log(`JL CON daemon em ${d.url} (home: ${jlconHome()})`);

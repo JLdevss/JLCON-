@@ -2,12 +2,23 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { FileStat } from '../core/types.js';
+import { childEnvironment } from '../adapters/process.js';
+import { workspaceFile } from './workspace-path.js';
+
+// Disposable repositories should never run account-level Git hooks or inherit
+// a GIT_DIR, authentication helper or index from the invoking application.
+const gitEnvironment = () => childEnvironment({
+  GIT_CONFIG_GLOBAL: process.platform === 'win32' ? 'NUL' : '/dev/null',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_TERMINAL_PROMPT: '0',
+});
 
 /** Run git with separate args (no shell). */
 export function git(cwd: string, args: string[], allowFail = false): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
-      if (err && !allowFail) reject(new Error(`git ${args.join(' ')} failed: ${stderr || err.message}`));
+    execFile('git', args, { cwd, env: gitEnvironment(), maxBuffer: 32 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
+      if ((err as NodeJS.ErrnoException | null)?.code === 'ENOENT') reject(new Error('Git não encontrado. A JL CON usa o Git para isolar o trabalho de cada agente: instale o Git (https://git-scm.com) e reabra a JL CON.'));
+      else if (err && !allowFail) reject(new Error(`git ${args.join(' ')} failed: ${stderr || err.message}`));
       else resolve(stdout);
     });
   });
@@ -17,10 +28,16 @@ const IDENT = ['-c', 'user.name=JL CON', '-c', 'user.email=jlcon@localhost', '-c
 
 /** Create a disposable repo seeded with files. Never points at the user's original project. */
 export async function createDisposableRepo(dir: string, seed: Record<string, string>): Promise<void> {
+  const entries = Object.entries(seed);
+  // Reject invalid seeds before creating any files or Git metadata.
+  for (const [rel, content] of entries) {
+    workspaceFile(dir, rel);
+    if (typeof content !== 'string') throw Object.assign(new Error('Conteúdo inicial inválido.'), { status: 400 });
+  }
   fs.mkdirSync(dir, { recursive: true });
   await git(dir, ['init', '-q', '-b', 'main']);
-  for (const [rel, content] of Object.entries(seed)) {
-    const p = path.join(dir, rel);
+  for (const [rel, content] of entries) {
+    const p = workspaceFile(dir, rel);
     fs.mkdirSync(path.dirname(p), { recursive: true });
     fs.writeFileSync(p, content);
   }
@@ -81,7 +98,7 @@ export async function predictConflicts(repo: string, branches: string[]): Promis
   let base = 'main';
   for (const b of branches) {
     const res = await new Promise<{ code: number; stdout: string }>((resolve) => {
-      execFile('git', ['merge-tree', '--write-tree', '--name-only', '--no-messages', base, b], { cwd: repo, windowsHide: true }, (err, stdout) =>
+      execFile('git', ['merge-tree', '--write-tree', '--name-only', '--no-messages', base, b], { cwd: repo, env: gitEnvironment(), windowsHide: true }, (err, stdout) =>
         resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, stdout }),
       );
     });

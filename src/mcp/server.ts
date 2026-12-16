@@ -21,13 +21,16 @@ function tool<S extends z.ZodRawShape>(name: string, description: string, shape:
   }) as never);
 }
 
-const providers = z.enum(['codex-cli', 'claude-code', 'hermes', 'gemini-cli', 'grok-build', 'simulated']);
+const REAL = ['codex-cli', 'claude-code', 'hermes', 'gemini-cli', 'grok-build', 'api-openai', 'api-anthropic', 'api-gemini', 'api-deepseek', 'api-xai'] as const;
+// The scripted test provider is offered only in test runs (JLCON_ALLOW_SIMULATED=1), never to a normal AI client.
+const TEST = process.env.JLCON_ALLOW_SIMULATED === '1';
+const providers = TEST ? z.enum([...REAL, 'simulated']) : z.enum(REAL);
 const tools = z.array(z.enum(['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request']));
 
 tool(
   'send_to_manager',
-  'Envia uma missão em linguagem natural ao Gerente Geral. Ele planeja tarefas com dependências, atribui cada uma ao agente certo e inicia. executor: quem executa (codex-cli, claude-code ou simulated = roteiro sem IA).',
-  { text: z.string(), executor: providers.optional(), planner: z.enum(['auto', 'codex-cli', 'claude-code', 'simulated']).optional() },
+  'Envia uma missão em linguagem natural ao Gerente Geral. Ele planeja tarefas com dependências, atribui cada uma ao agente certo e inicia. executor: quem executa (codex-cli, claude-code, gemini-cli, mixed, hermes, grok-build ou APIs de texto); sem executor, usa a primeira IA pronta neste computador.',
+  { text: z.string(), executor: z.union([providers,z.literal('mixed')]).optional(), planner: (TEST ? z.enum(['auto', 'codex-cli', 'claude-code', 'gemini-cli', 'simulated']) : z.enum(['auto', 'codex-cli', 'claude-code', 'gemini-cli'])).optional() },
   'managerSend',
 );
 tool('manager_chat', 'Lê o chat com o Gerente Geral (planos, alertas de agente travado, relatórios).', { missionId: z.string().optional() }, 'managerChat');

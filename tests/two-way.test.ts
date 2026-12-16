@@ -8,7 +8,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 
 // End-to-end: real daemon process, real MCP stdio server, real `jlcon` CLI process.
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'jlcon-2way-'));
-const env = { ...process.env, JLCON_HOME: home } as Record<string, string>;
+const env = { ...process.env, JLCON_HOME: home, JLCON_ALLOW_SIMULATED: '1' } as Record<string, string>;
 let daemon: ChildProcess;
 let ownerToken = '';
 let url = '';

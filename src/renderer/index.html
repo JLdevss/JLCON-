@@ -8,7 +8,7 @@
 </head>
 <body>
   <header class="top">
-    <div class="brand"><span class="mark">JL</span><span>CON</span></div>
+    <div class="brand"><img class="logo" src="jl-mark.png" alt="JL" width="30" height="30"><span>CON</span></div>
     <nav class="tabs">
       <button data-tab="building" class="on">Prédio</button>
       <button data-tab="integrations">Integrações</button>
@@ -21,8 +21,10 @@
       <button id="btn-start" class="primary">Iniciar</button>
       <button id="btn-pause">Pausar</button>
       <button id="btn-cancel" class="danger">Cancelar</button>
+      <button id="btn-accept-all" class="accept-all" aria-pressed="false" title="Aceitar automaticamente reatribuições, pedidos de janela e conexões das CLIs">Aceitar tudo: desligado</button>
     </div>
   </header>
+  <div id="accept-banner" class="accept-banner hidden" role="status"><b>ACEITAR TUDO LIGADO.</b> Reatribuições com as mesmas permissões, pedidos de controle das janelas que o próprio agente nomeou e a conexão das CLIs por MCP são aceitos sozinhos. Continua proibido: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre ou um agente ampliar as próprias permissões. <button id="btn-accept-off" class="small">Desligar agora</button></div>
 
   <section id="grants"></section>
 
@@ -38,14 +40,12 @@
             <button data-view="2" title="Tecla 3">3 · Operações/QA</button>
           </nav>
           <label class="follow" title="Tecla F"><input type="checkbox" id="follow"> acompanhar quem pegou cada tarefa</label>
-          <button id="btn-mode" class="small" title="Alterna entre a sede 3D e a planta 2D leve">Planta 2D</button>
         </div>
         <div id="hq" class="hq">
           <div class="hq-legend"><span><i class="lg-wait"></i>aguardando</span><span><i class="lg-work"></i>trabalhando</span><span><i class="lg-review"></i>revisando</span><span><i class="lg-stuck"></i>bloqueado</span><span><i class="lg-done"></i>concluído</span><span><i class="lg-idle"></i>livre</span></div>
           <div class="hq-hint">arrastar: girar · botão direito ou Shift: mover · roda/pinça: zoom · 1–3 andares · 0/Esc visão geral · ←/→ próximo agente</div>
           <div id="hq-sim" class="hq-sim"></div>
         </div>
-        <div id="office" class="hidden"></div>
       </div>
       <aside class="side">
        <div class="side-tabs"><button data-side="manager" class="on">Gerente</button><button data-side="agent">Agente</button><button data-side="tasks">Quem faz o quê</button><button data-side="tables">Métricas</button></div>
@@ -57,7 +57,9 @@
           <div><b>Gerente Geral</b><div class="note">Descreva a missão. Ele divide em tarefas, define dependências, escolhe quem faz cada uma e te devolve um relatório.</div></div>
           <button id="btn-new-agent" class="small">+ Subagente</button>
         </div>
+        <button id="auto-status" class="auto-status">Buscando IAs neste computador…</button>
         <div id="chat"></div>
+        <div id="delivery-summary" aria-live="polite"></div>
         <div id="proposals"></div>
         <form id="ask">
           <textarea id="ask-text" rows="2" placeholder="Ex.: Quero um formulário de contato local com validação, testes, revisão e documentação. Nada pode ir para a rede."></textarea>
@@ -66,14 +68,15 @@
               <select id="ask-executor">
                 <option value="codex-cli">Codex CLI (sua conta)</option>
                 <option value="claude-code">Claude Code (sua conta)</option>
-                <option value="simulated">Roteiro de teste — NÃO é IA</option>
+                <option value="gemini-cli">Gemini CLI</option>
+                <option value="mixed">Equipe mista · CLIs compatíveis</option>
+                <optgroup label="Texto e documentação">
+                <option value="hermes">Hermes Agent</option><option value="grok-build">Grok Build</option>
+                <option value="api-openai">OpenAI API</option><option value="api-anthropic">Anthropic API</option>
+                <option value="api-gemini">Google Gemini API</option><option value="api-deepseek">DeepSeek API</option><option value="api-xai">xAI API</option>
+                </optgroup>
               </select></label>
-            <label>Planejar com
-              <select id="ask-planner">
-                <option value="auto">o mesmo provedor (se falhar: regras simuladas)</option>
-                <option value="simulated">regras simuladas — NÃO é IA</option>
-              </select></label>
-            <button class="primary" id="ask-send">Enviar ao gerente</button>
+            <div class="note" id="executor-note"></div><button class="primary" id="ask-send">Enviar ao gerente</button>
           </div>
         </form>
       </section>

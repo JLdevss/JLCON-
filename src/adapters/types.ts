@@ -7,6 +7,8 @@ export interface RunContext {
   agent: AgentProfile;
   workdir: string;
   prompt: string;
+  /** Reads one named secret from the OS vault, only for this session's provider (undefined when absent). */
+  secret?: (name: string) => Promise<string | undefined>;
   /** MCP server that exposes JL CON to this session with a token scoped to (agent, mission). */
   jlconMcp?: { command: string; args: string[]; env: Record<string, string> };
   onEvent: (e: AdapterEvent) => void;
@@ -25,9 +27,9 @@ export interface RunOutcome {
 export type IntegrationState = 'installed' | 'authenticated' | 'compatible' | 'unavailable' | 'error';
 
 export interface IntegrationStatus {
-  provider: ProviderId | 'deskcrew';
+  provider: ProviderId | 'deskcrew' | 'git';
   label: string;
-  kind: 'cli' | 'api' | 'desktop' | 'test';
+  kind: 'cli' | 'api' | 'desktop' | 'test' | 'system';
   state: IntegrationState;
   installed: boolean;
   authenticated: boolean | 'unknown';

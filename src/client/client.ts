@@ -21,6 +21,8 @@ export function resolveConn(client: string): Conn {
   const info = path.join(jlconHome(), 'daemon.json');
   if (!fs.existsSync(info)) throw new Error('JL CON não está rodando. Abra o app ou rode "jlcon daemon".');
   const d = JSON.parse(fs.readFileSync(info, 'utf8'));
+  // 4. A CLI connected via "Conectar MCP": its own identity token file + the running daemon's URL (port changes).
+  if (env.JLCON_TOKEN_FILE) return { url: d.url, token: fs.readFileSync(env.JLCON_TOKEN_FILE, 'utf8').trim(), client: env.JLCON_CLIENT || client };
   return { url: d.url, token: d.token, client: env.JLCON_CLIENT || client };
 }
 

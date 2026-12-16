@@ -8,6 +8,13 @@ import { newId, now } from './store.js';
 import type { Service } from './service.js';
 import { assertCan } from './permissions.js';
 import { createDisposableRepo } from '../git/workspace.js';
+import { detectIntegrations } from '../adapters/detect.js';
+import { TEXT_PROVIDERS, providerNames } from './providers.js';
+
+/** Display names for provider teams in mixed missions. */
+export const PROVIDER_LABEL: Partial<Record<ProviderId, string>> = { 'codex-cli': 'Codex', 'claude-code': 'Claude', 'gemini-cli': 'Gemini' };
+/** Providers the manager may combine in one mission. */
+const MIXABLE: ProviderId[] = ['codex-cli', 'claude-code', 'gemini-cli'];
 import { SAMPLE_ROLES, SAMPLE_SEED } from './sample.js';
 import type { AgentLook, AgentProfile, AgentTool, ChatMessage, Mission, MissionPlan, MissionReport, Principal, Proposal, ProviderId, ScriptStep, Task } from './types.js';
 
@@ -120,7 +127,7 @@ export async function aiPlan(svc: Service, provider: ProviderId, message: string
   const fakeAgent: AgentProfile = { id: 'manager', name: 'Gerente Geral', role: 'Gerente', description: '', story: '', avatar: 'GG', color: '#ffb020', provider, tools: [], floor: '', createdBy: 'system', createdAt: now(), updatedAt: now() };
   const fakeTask = { id: newId('plan'), missionId: '', agentId: 'manager', title: 'plano', prompt: '', dependsOn: [], depth: 0, status: 'running', createdBy: 'manager', createdAt: now() } as Task;
   try {
-    const out = await adapter.run({ task: fakeTask, agent: fakeAgent, workdir: dir, prompt: PLAN_PROMPT(message), signal: ctl.signal, onEvent: () => {} });
+    const out = await adapter.run({ task: fakeTask, agent: fakeAgent, workdir: dir, prompt: PLAN_PROMPT(message), signal: ctl.signal, onEvent: () => {}, secret: svc.secretReader(provider) });
     if (out.error || out.exitCode !== 0) throw new Error(out.error ?? `exit ${out.exitCode}`);
     const json = out.summary.slice(out.summary.indexOf('{'), out.summary.lastIndexOf('}') + 1);
     const parsed = JSON.parse(json) as { tasks: Partial<PlannedTask>[] };
@@ -201,7 +208,8 @@ export class Manager {
   }
 
   chat(p: Principal, missionId?: string): ChatMessage[] {
-    assertCan(p, 'read');
+    assertCan(p, 'read', { missionId });
+    if (p.role === 'agent') return this.svc.state.chat.filter((m) => !!m.missionId && m.missionId === p.missionId);
     return this.svc.state.chat.filter((m) => !missionId || m.missionId === missionId || !m.missionId);
   }
 
@@ -218,13 +226,15 @@ export class Manager {
       )[0];
   }
 
-  private ensureAgent(p: Principal, role: RoleKey, executor: ProviderId): { agent: AgentProfile; created: boolean } {
+  private ensureAgent(p: Principal, role: RoleKey, executor: ProviderId, team?: boolean): { agent: AgentProfile; created: boolean } {
     const found = this.pick(role, ROLES[role].tools, { executor });
     // Reuse an existing agent only if it runs on the chosen executor; otherwise create one for this role.
     if (found && found.provider === executor) return { agent: found, created: false };
     const r = ROLES[role];
-    let name = executor === 'simulated' ? `${r.defaultName} (teste)` : r.defaultName;
-    for (let i = 2; this.svc.state.agents.some((a) => a.name.toLowerCase() === name.toLowerCase()); i++) name = `${executor === 'simulated' ? r.defaultName + ' (teste)' : r.defaultName} ${i}`;
+    // Mixed mode: every AI gets its own team, named after the provider ("Ana · Gemini", floor "Equipe Gemini").
+    const base = executor === 'simulated' ? `${r.defaultName} (teste)` : team ? `${r.defaultName} · ${PROVIDER_LABEL[executor] ?? executor}` : r.defaultName;
+    let name = base;
+    for (let i = 2; this.svc.state.agents.some((a) => a.name.toLowerCase() === name.toLowerCase()); i++) name = `${base} ${i}`;
     const agent = this.svc.createAgent(p, {
       name,
       role: r.label,
@@ -233,31 +243,59 @@ export class Manager {
       tools: r.tools, // exactly what the role needs, nothing more
       color: r.color,
       look: r.look,
-      floor: 'Equipe do Gerente',
+      floor: team ? `Equipe ${PROVIDER_LABEL[executor] ?? executor}` : 'Equipe do Gerente',
     });
     return { agent, created: true };
   }
 
+  /** AI providers that are installed, logged in (or have a vault key) and have an adapter — for mixed missions. */
+  async readyProviders(): Promise<ProviderId[]> {
+    const st = await detectIntegrations({ hasSecret: (n) => this.svc.hasSecret(n) });
+    return MIXABLE.filter((pv) => this.svc.adapterFor(pv) && st.some((s) => s.provider === pv && s.state === 'compatible'));
+  }
+
   /** One message from the owner → plan → mission → assignments → start. */
-  async handle(p: Principal, input: { text: string; executor?: ProviderId; planner?: ProviderId | 'auto'; maxParallel?: number; autoStart?: boolean }) {
+  async handle(p: Principal, input: { text: string; executor?: ProviderId | 'mixed'; providers?: ProviderId[]; planner?: ProviderId | 'auto'; maxParallel?: number; autoStart?: boolean }) {
     assertCan(p, 'mission.create');
     const text = input.text?.trim();
     if (!text) throw new Error('mensagem vazia');
-    const executor = input.executor ?? 'simulated';
-    this.svc.state.chat.push({ id: newId('msg'), ts: now(), from: 'owner', author: p.name, text });
+    // Mixed: tasks are spread over every ready AI (or the list given); each AI works with its own team.
+    const mixed = input.executor === 'mixed';
+    const team = mixed ? (await this.readyProviders()).filter((pv) => !input.providers?.length || input.providers.includes(pv)) : [];
+    if (mixed && !team.length) throw new Error('nenhuma IA pronta para o modo misto: conecte o login ou a chave de Codex, Claude ou Gemini na aba Integrações');
+    // No executor given (jlcon ask / MCP without --executor): the first AI that is ready on this computer.
+    const chosen = mixed ? team[0] : ((input.executor as ProviderId | undefined) ?? (await this.readyProviders())[0]);
+    if (!chosen) throw new Error('Nenhuma IA pronta neste computador. Abra a aba Integrações: faça login no Codex, Claude ou Gemini (ou guarde uma chave de API) e tente de novo.');
+    const executor: ProviderId = chosen;
+    if (!this.svc.adapterFor(executor)) throw new Error('Este provedor ainda não possui um executor na JL CON.');
+    if (input.planner === 'simulated' && executor !== 'simulated') throw new Error('O planejador por regras não está disponível: o plano é feito pela própria IA escolhida.');
+    const providerFor = (i: number): ProviderId => (mixed ? team[i % team.length] : executor);
+    const request: ChatMessage = { id: newId('msg'), ts: now(), from: 'owner', author: p.name, text };
+    this.svc.state.chat.push(request);
 
     // 1) plan
     const rules = rulePlan(text);
+    const textOnly = TEXT_PROVIDERS.has(executor);
+    if (textOnly) {
+      rules.tasks = [{ key: 'texto', title: 'Preparar resposta em Markdown', role: 'documentacao', prompt: text, dependsOn: [], requiredTools: ['fs.write','jlcon.read'] }];
+      rules.testCommand = undefined;
+      rules.seed = { 'README.md': '# Entrega de texto\n' };
+      rules.note = 'Roteiro de texto · uma resposta em Markdown. Não executa código nem comandos.';
+    }
     let tasks = rules.tasks;
-    let plan: MissionPlan = { request: text, planner: 'simulated', simulated: true, note: rules.note, executor };
+    let plan: MissionPlan = textOnly
+      ? { request: text, planner: executor, simulated: false, note: rules.note, executor }
+      : { request: text, planner: 'simulated', simulated: true, note: rules.note, executor };
     const plannerProvider = input.planner === 'auto' || input.planner === undefined ? (executor === 'simulated' ? undefined : executor) : input.planner === 'simulated' ? undefined : input.planner;
-    if (plannerProvider) {
+    if (plannerProvider && !textOnly) {
       try {
         const ai = await aiPlan(this.svc, plannerProvider, text);
         tasks = ai.map((t) => ({ ...t, script: executor === 'simulated' ? rules.tasks.find((r) => r.role === t.role)?.script : undefined }));
         plan = { request: text, planner: plannerProvider, simulated: false, note: `plano feito por ${plannerProvider} (sua conta)`, executor };
       } catch (e) {
-        plan.note = `planejador ${plannerProvider} indisponível (${String((e as Error).message).slice(0, 160)}) → usando o ${rules.note}`;
+        // The AI could not return a plan: its work still happens, split by the standard team template
+        // (research/implementation ∥ tests ∥ review ∥ docs → verification), every task executed by the real AI.
+        plan.note = `${plannerProvider} não devolveu um plano (${String((e as Error).message).slice(0, 160)}) → divisão padrão da equipe; cada tarefa é feita pela IA ${plannerProvider}`;
       }
     }
     tasks = topo(tasks);
@@ -273,14 +311,14 @@ export class Manager {
       limits: { maxParallelSessions: input.maxParallel ?? Math.max(4, parallel) },
     });
     mission.plan = plan;
-    this.svc.state.chat.at(-1)!.missionId = mission.id;
+    request.missionId = mission.id;
 
     // 3) assignments — existing assignTask
     const ids = new Map<string, string>();
     const lines: string[] = [];
     const created: string[] = [];
-    for (const t of tasks) {
-      const { agent, created: isNew } = this.ensureAgent(p, t.role, executor);
+    for (const [i, t] of tasks.entries()) {
+      const { agent, created: isNew } = this.ensureAgent(p, t.role, providerFor(i), mixed);
       if (isNew) created.push(`${agent.name} (${agent.role})`);
       const rationale = `${agent.name}: cargo "${agent.role}" cobre ${ROLES[t.role].label}; já tem ${t.requiredTools.join(', ')}; provedor ${agent.provider}${isNew ? '; criado agora pelo gerente' : ''}`;
       const task = this.svc.assignTask(p, {
@@ -297,8 +335,14 @@ export class Manager {
       ids.set(t.key, task.id);
       lines.push(`• ${t.title} → ${agent.name} (${agent.role})${t.dependsOn.length ? ` — depois de: ${t.dependsOn.map((k) => tasks.find((x) => x.key === k)!.title).join('; ')}` : ''}`);
     }
-    const head = plan.simulated ? '⚠ PLANO SIMULADO — feito por regras fixas, sem IA.' : `Plano feito por ${plan.planner}.`;
-    const exec = executor === 'simulated' ? ' Execução: roteiro de teste (sem IA).' : ` Execução: ${executor}.`;
+    const head = textOnly
+      ? 'Entrega de texto com ' + providerNames[executor] + '.'
+      : plan.simulated
+        ? executor === 'simulated'
+          ? '⚠ PLANO SIMULADO — feito por regras fixas, sem IA.'
+          : 'Divisão padrão da equipe (a IA não devolveu um plano próprio).'
+        : `Plano feito por ${plan.planner}.`;
+    const exec = executor === 'simulated' ? ' Execução: roteiro de teste (sem IA).' : mixed ? ` Execução mista: ${team.map((pv) => PROVIDER_LABEL[pv] ?? pv).join(' + ')}, cada uma com a própria equipe.` : ` Execução: ${executor}.`;
     this.say(
       `${head}${exec}\n${plan.note}\n\n${tasks.length} tarefas, ${parallel} em paralelo no início (limite ${mission.limits.maxParallelSessions} sessões):\n${lines.join('\n')}` +
         (created.length ? `\n\nCriei ${created.length} agente(s) só com as ferramentas do papel: ${created.join(', ')}.` : ''),
@@ -326,7 +370,9 @@ export class Manager {
     const role = (t.role as RoleKey) ?? roleOf(from);
     const req = t.requiredTools ?? [];
     // Same role, already holding every required tool. The manager never edits anyone's tools.
-    const to = role ? this.pick(role, req, { exclude: new Set([from.id]), avoidProvider: from.provider }) : undefined;
+    const previous = this.svc.state.proposals.filter(x=>x.taskId===t.id).map(x=>x.fromAgentId);
+    const excluded = this.svc.state.agents.filter(a => a.provider !== from.provider || a.id === from.id || previous.includes(a.id));
+    const to = role ? this.pick(role, req, { exclude: new Set(excluded.map(a=>a.id)) }) : undefined;
     const pr: Proposal = { id: newId('pr'), missionId: t.missionId, taskId: t.id, fromAgentId: from.id, toAgentId: to?.id, reason, status: 'pending', createdAt: now() };
     this.svc.state.proposals.push(pr);
     this.svc.store.emit({ kind: 'queue', action: 'reassign_proposed', missionId: t.missionId, taskId: t.id, agentId: from.id, measured: true, data: { to: to?.id, reason } });
@@ -336,11 +382,22 @@ export class Manager {
         : `⚠ ${from.name} travou em "${t.title}" (${reason}).\nNenhum outro agente com papel ${role ? ROLES[role].label : '?'} e as permissões ${req.join(', ')} está disponível. Decisão sua: criar um agente para o papel, trocar o provedor de ${from.name} ou cancelar a tarefa.`,
       t.missionId,
     );
+    // "Aceitar tudo": a substitute with the same role and the same permissions is accepted automatically.
+    // Deferred so the failing session finishes first; never when there is no substitute.
+    if (to && this.svc.autoApprove()) {
+      setImmediate(() => {
+        if (pr.status !== 'pending' || !this.svc.autoApprove()) return;
+        this.decide({ role: 'operator', name: 'auto:aceitar-tudo' }, pr.id, 'accepted').catch((e) =>
+          this.svc.store.emit({ kind: 'queue', action: 'auto_accept_failed', missionId: pr.missionId, taskId: pr.taskId, measured: true, data: { error: String((e as Error).message) } }),
+        );
+      });
+    }
     return pr;
   }
 
   proposals(p: Principal, missionId?: string): Proposal[] {
-    assertCan(p, 'read');
+    assertCan(p, 'read', { missionId });
+    if (p.role === 'agent') return this.svc.state.proposals.filter((x) => x.missionId === p.missionId);
     return this.svc.state.proposals.filter((x) => !missionId || x.missionId === missionId);
   }
 
@@ -392,7 +449,7 @@ export class Manager {
     for (const t of tasks.filter((x) => x.status === 'blocked' && x.error)) pending.push(`"${t.title}" está bloqueada: ${t.error}.`);
     for (const t of tasks.filter((x) => x.status === 'done' && x.result?.commit && !applied.has(x.id))) pending.push(`Aplicar a entrega "${t.title}" (${this.svc.agent(t.agentId).name}) na cópia descartável? Diff e testes estão na tarefa.`);
     for (const c of conflicts.filter((x) => x.conflicts.length)) pending.push(`Conflito previsto em ${c.branch}: ${c.conflicts.join(', ')}.`);
-    if (m.plan?.simulated) pending.push('O plano foi feito pelo planejador SIMULADO (regras, sem IA): confirme se as tarefas cobrem o pedido.');
+    if (m.plan?.simulated) pending.push(executionSimulated ? 'O plano foi feito pelo planejador SIMULADO (regras, sem IA): confirme se as tarefas cobrem o pedido.' : 'A IA não devolveu um plano próprio; foi usada a divisão padrão da equipe: confirme se as tarefas cobrem o pedido.');
     if (executionSimulated) pending.push('Parte ou todas as entregas vieram do roteiro de teste (SEM IA): servem para provar o fluxo, não como trabalho real.');
     const report: MissionReport = { missionId, createdAt: now(), request: m.plan?.request ?? m.goal, outcome: m.status, plannerSimulated: !!m.plan?.simulated, executionSimulated, tasks: rt, conflicts, pendingDecisions: pending };
     this.svc.state.reports = this.svc.state.reports.filter((r) => r.missionId !== missionId).concat(report);

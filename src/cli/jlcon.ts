@@ -1,10 +1,16 @@
 // `jlcon` — CLI over the same daemon RPC and permission layer as the MCP server.
 import { call, resolveConn } from '../client/client.js';
+import { findTools } from '../adapters/inventory.js';
+import fs from 'node:fs';
+import { detectIntegrations } from '../adapters/detect.js';
 
 const HELP = `jlcon — controla a JL CON pela linha de comando
 
   jlcon daemon [--port N]                       inicia o executor sem interface
-  jlcon ask "<missão em linguagem natural>" [--executor codex-cli|claude-code|simulated] [--planner auto|codex-cli|claude-code|simulated]
+  jlcon scan [--full | --folder PASTA] [--json] inventário local sem abrir o app, ler chaves ou executar candidatos
+  jlcon ask "<missão>" [--executor codex-cli|claude-code|gemini-cli|mixed|hermes|grok-build|api-openai|api-anthropic|api-gemini|api-deepseek|api-xai]
+                       [--planner auto|codex-cli|claude-code|gemini-cli] [--max-parallel N]
+  jlcon export <missão> --out ARQUIVO.zip        exporta as entregas sem substituir arquivos
   jlcon chat [--mission M]                      conversa com o Gerente Geral
   jlcon proposals [--mission M]
   jlcon proposal accept|reject <id>
@@ -16,7 +22,7 @@ const HELP = `jlcon — controla a JL CON pela linha de comando
   jlcon agent show <id|nome>
   jlcon agent history <id|nome>
   jlcon agent create --name N --role R [--description D] [--story S] [--avatar A] [--color #rrggbb]
-                     [--provider codex-cli|claude-code|simulated] [--model M] [--tools a,b] [--floor F]
+                     [--provider ID] [--model M] [--tools a,b] [--floor F]
   jlcon agent edit <id|nome> [mesmos campos]
   jlcon missions
   jlcon mission create --title T --goal G [--floor F] [--max-parallel N]
@@ -83,13 +89,34 @@ export async function main(argv = process.argv.slice(2)) {
     console.log(`JL CON daemon em ${d.url}`);
     return new Promise(() => {});
   }
-  const conn = resolveConn(process.env.JLCON_CLIENT || 'cli');
   const json = !!f.json;
   const out = (v: unknown, pretty?: () => void) => (json || !pretty ? console.log(JSON.stringify(v, null, 2)) : pretty());
+  if (cmd === 'scan') {
+    const folder = str(f.folder);
+    const r = await findTools(folder ? 'folders' : f.full ? 'full' : 'auto', folder ? [folder] : []);
+    return out(r, () => {
+      table(r.found.map(i => ({ ...i, modo: i.detectionOnly ? 'só detecção' : i.usable ? 'candidato' : 'atalho' })), ['label','modo','path']);
+      console.log(`${r.scannedDirs} pastas examinadas · ${r.skippedDirs} ignoradas · ${r.truncated ? 'limite atingido' : 'busca concluída'}. Login não verificado pela busca.`);
+    });
+  }
+  let conn;
+  try { conn = resolveConn(process.env.JLCON_CLIENT || 'cli'); }
+  catch (e) {
+    if (cmd !== 'status') throw e;
+    const statuses = await detectIntegrations();
+    return out(statuses, () => table(statuses.map(s => ({...s})), ['label','state','version','detail']));
+  }
 
   switch (cmd) {
+    case 'export': {
+      const dest = str(f.out);
+      if (!sub || !dest?.toLowerCase().endsWith('.zip')) throw new Error('Use jlcon export <missão> --out arquivo.zip');
+      const result = await call<{data: string; files: string[]}>(conn, 'exportMission', {missionId: sub});
+      fs.writeFileSync(dest, Buffer.from(result.data, 'base64'), { flag: 'wx' });
+      return out({ path: dest, files: result.files });
+    }
     case 'ask': {
-      const r = await call<{ mission: { id: string } }>(conn, 'managerSend', { text: pos.slice(1).join(' '), executor: str(f.executor), planner: str(f.planner) });
+      const r = await call<{ mission: { id: string } }>(conn, 'managerSend', { text: pos.slice(1).join(' '), executor: str(f.executor), planner: str(f.planner), maxParallel: f['max-parallel'] ? Number(f['max-parallel']) : undefined });
       const chat = await call<{ from: string; text: string }[]>(conn, 'managerChat', { missionId: r.mission.id });
       return out(r, () => console.log(`missão ${r.mission.id}
 

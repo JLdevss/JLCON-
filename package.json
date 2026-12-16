@@ -12,18 +12,19 @@
     "web": "npm run build && node dist/web.mjs",
     "tour": "npm run build && electron . --tour",
     "jlcon": "node dist/jlcon.mjs",
-    "pretest": "npm run build"
+    "pretest": "npm run build",
+    "icon": "electron scripts/make-icon.cjs",
+    "dist": "npm run build && electron-builder --win nsis --publish never"
   },
   "license": "UNLICENSED",
   "type": "module",
   "devDependencies": {
     "@types/node": "^26.6.12",
     "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3",
-    "vitest": "^5.1.2"
-  },
-  "dependencies": {
+    "vitest": "^5.1.2",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/three": "^0.187.0",
     "three": "^0.187.0",
@@ -36,5 +37,52 @@
   "private": true,
   "bin": {
     "jlcon": "dist/jlcon.mjs"
+  },
+  "author": {
+    "name": "JL"
+  },
+  "homepage": "https://github.com/JLdevss",
+  "build": {
+    "appId": "com.jl.jlcon",
+    "productName": "JL CON",
+    "copyright": "JL",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "package.json"
+    ],
+    "asar": false,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "signAndEditExecutable": true
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "JL CON",
+      "uninstallDisplayName": "JL CON",
+      "deleteAppDataOnUninstall": false,
+      "installerLanguages": [
+        "pt_BR"
+      ],
+      "language": "1046",
+      "artifactName": "JL-CON-Setup-${version}-x64.${ext}",
+      "runAfterFinish": true
+    }
   }
 }

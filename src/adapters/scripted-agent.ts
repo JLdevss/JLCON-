@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import type { ScriptStep } from '../core/types.js';
+import { workspaceFile } from '../git/workspace-path.js';
+import { verificationSpec } from './verification.js';
 
 const out = (o: Record<string, unknown>) => process.stdout.write(JSON.stringify(o) + '\n');
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -38,19 +40,20 @@ async function main() {
       messages.push(step.message);
       out({ action: 'message', data: { text: step.message } });
     } else if ('write' in step) {
-      const p = path.resolve(root, step.write.path);
-      if (!p.startsWith(root)) throw new Error('write outside worktree refused');
+      const p = workspaceFile(root, step.write.path);
       fs.mkdirSync(path.dirname(p), { recursive: true });
       fs.writeFileSync(p, step.write.content);
       out({ kind: 'artifact', action: 'file_change', data: { changes: [{ path: step.write.path, kind: 'write' }] } });
     } else if ('run' in step) {
+      const { command, args, env } = verificationSpec(root, [step.run.command, ...step.run.args]);
       out({ action: 'command', data: { command: [step.run.command, ...step.run.args].join(' '), phase: 'started' } });
       const code = await new Promise<number>((res) =>
-        execFile(step.run.command === 'node' ? process.execPath : step.run.command, step.run.args, { cwd: root, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, windowsHide: true }, (e) =>
+        execFile(command, args, { cwd: root, env, timeout: 120000, windowsHide: true }, (e) =>
           res(e ? ((e as { code?: number }).code ?? 1) : 0),
         ),
       );
       out({ action: 'command', data: { command: [step.run.command, ...step.run.args].join(' '), phase: 'completed', exitCode: code } });
+      if (code !== 0) throw new Error(`Verificação falhou (código ${code}).`);
     } else if ('desk' in step) {
       out({ action: 'desk_request', data: { window: step.desk.window, target: step.desk.target } });
       const r = await desk(step.desk.window, step.desk.target);

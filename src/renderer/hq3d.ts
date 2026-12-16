@@ -186,18 +186,27 @@ function bubbleTexture(text: string, state: HqState) {
     g.fillText(t, 320, 55);
   });
 }
+// The real JL mark (green glass "JL.", the same file as the app icon), drawn on every sign once it loads.
+const JL_MARK = new Image();
+JL_MARK.src = 'jl-mark.png';
 function signTexture(text: string, sub?: string) {
-  return canvasTex(1024, 200, (g) => {
+  let tex: THREE.CanvasTexture;
+  const mark = (g: CanvasRenderingContext2D) => {
+    g.save();
+    rr(g, 34, 46, 108, 108, 14);
+    g.clip();
+    if (JL_MARK.complete && JL_MARK.naturalWidth) g.drawImage(JL_MARK, 34, 46, 108, 108);
+    else {
+      g.fillStyle = '#a3e635';
+      g.fillRect(34, 46, 108, 108);
+    }
+    g.restore();
+  };
+  tex = canvasTex(1024, 200, (g) => {
     g.fillStyle = '#14171d';
     rr(g, 0, 0, 1024, 200, 26);
     g.fill();
-    g.fillStyle = '#ffb020';
-    rr(g, 34, 46, 108, 108, 14);
-    g.fill();
-    g.fillStyle = '#1a1200';
-    g.font = `900 60px ${FONT}`;
-    g.textAlign = 'center';
-    g.fillText('JL', 88, 122);
+    mark(g);
     g.textAlign = 'left';
     g.fillStyle = '#f1f3f6';
     g.font = `800 72px ${FONT}`;
@@ -208,6 +217,12 @@ function signTexture(text: string, sub?: string) {
       g.fillText(sub, 174, 156);
     }
   });
+  if (!JL_MARK.complete)
+    JL_MARK.addEventListener('load', () => {
+      mark((tex.image as HTMLCanvasElement).getContext('2d')!);
+      tex.needsUpdate = true;
+    }, { once: true });
+  return tex;
 }
 function boardTexture(lines: string[], planLabel?: string) {
   return canvasTex(1024, 380, (g) => {
@@ -572,8 +587,8 @@ export class HQ {
     const slab = box(W, 0.3, D, tint, 0, -0.15, 0);
     slab.userData.floor = i;
     g.add(slab);
-    g.add(box(W + 0.12, 0.16, 0.16, '#ffb020', 0, -0.08, D / 2, { emissive: '#ffb020', ei: 0.25 }));
-    g.add(box(0.16, 0.16, D, '#ffb020', W / 2, -0.08, 0, { emissive: '#ffb020', ei: 0.25 }));
+    g.add(box(W + 0.12, 0.16, 0.16, '#a3e635', 0, -0.08, D / 2, { emissive: '#a3e635', ei: 0.25 }));
+    g.add(box(0.16, 0.16, D, '#a3e635', W / 2, -0.08, 0, { emissive: '#a3e635', ei: 0.25 }));
     // floor pattern: rugs per zone
     g.add(box(8.6, 0.02, 4.8, shade(tint, 0.82), 3, 0.01, -1.2), box(8.6, 0.02, 4.8, shade(tint, 0.88), 3, 0.01, 3.4));
     // walls with windows (back + left); front and right are cut away so we can look inside
@@ -670,14 +685,14 @@ export class HQ {
 
   private buildManager(): Slot {
     const look: Required<AgentLook> = { skin: '#d9a77f', hair: '#9a9a9a', hairStyle: 'curto', outfit: 'terno', accessory: 'oculos', pants: '#262b36' };
-    const d = desk('manager', '#ffb020', true);
+    const d = desk('manager', '#a3e635', true);
     d.group.position.set(-5.2, 0, -2.8);
     this.floors[0].add(d.group);
-    const p = makePerson('manager', look, '#ffb020', { manager: true });
+    const p = makePerson('manager', look, '#a3e635', { manager: true });
     p.root.userData.agentId = 'manager';
     d.group.userData.agentId = 'manager';
     d.group.add(p.root);
-    const data: HqAgent = { id: 'manager', name: 'Gerente Geral', role: 'Direção · distribui as tarefas', color: '#ffb020', look, state: 'idle', simulated: false, floor: 0, deskClicks: 0 };
+    const data: HqAgent = { id: 'manager', name: 'Gerente Geral', role: 'Direção · distribui as tarefas', color: '#a3e635', look, state: 'idle', simulated: false, floor: 0, deskClicks: 0 };
     const slot: Slot = { person: p, desk: d, data, standing: 0, floor: 0 };
     this.paintSlot(slot, true);
     return slot;
