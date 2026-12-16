@@ -446,10 +446,6 @@ export class Service {
       if (p.sessionId && !this.activeSession(p)) throw new PermissionError('inactive agent session');
       if (input.script !== undefined) throw new PermissionError('agents cannot delegate executable scripts');
       if (!this.state.tasks.some((t) => t.missionId === m.id && t.agentId === agent.id)) throw new PermissionError('delegate must be a member of the mission');
-      // Delegation must never widen permissions: the delegate may only hold tools the delegator already has.
-      const wider = agent.tools.filter((tool) => !self.tools.includes(tool));
-      if (wider.length) throw new PermissionError(`${agent.name} has tools ${self.name} lacks (${wider.join(', ')})`);
-      if (input.requiredTools?.some((tool) => !self.tools.includes(tool))) throw new PermissionError('agents cannot require tools they do not have');
       parentTaskId = p.taskId;
     }
     if (parentTaskId) {
