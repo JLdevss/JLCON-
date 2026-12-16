@@ -5,7 +5,7 @@ Microempresa de IA no seu computador: você monta uma equipe de agentes com as *
 com entregas verificáveis (diff Git, testes rodados pela própria JL CON, eventos).
 Cada usuário configura suas próprias contas. A CLI ou a API escolhida pode consumir cota e gerar cobranças.
 
-> **0.1.2 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
+> **0.1.3 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
 
 ## Histórico e conexão
 
@@ -68,7 +68,7 @@ Botão no topo, só para o dono, com confirmação e faixa visível enquanto est
 
 - reatribuir uma tarefa travada para um colega com **o mesmo papel e as mesmas permissões** (nunca amplia ferramentas);
 - pedidos de controle do desktop **só nas janelas que o próprio agente nomeou**, enquanto a tarefa dele roda;
-- buscar CLIs em todos os discos locais, usar as que achar e registrar a JL CON por MCP no Codex, Claude e Gemini — com cópia da configuração em `~/.jlcon/backups` antes e botão **Desfazer conexões automáticas**.
+- buscar CLIs nos discos locais e usar os caminhos encontrados. Abrir o app preserva os perfis. Para registrar a JL CON no Codex, Claude e Gemini, clique em **Buscar e conectar por MCP** e confirme. A JL CON guarda uma cópia em `~/.jlcon/backups` antes de alterar cada perfil. O botão **Desfazer conexões automáticas** remove os registros criados por essa ação.
 
 Continua proibido mesmo ligado: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre, um agente ampliar as próprias permissões. Desligar revoga na hora o controle de janelas concedido automaticamente. Prova isolada (CLIs escrevendo em pastas temporárias): `node scripts/auto-setup-proof.mjs`.
 

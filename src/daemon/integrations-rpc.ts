@@ -1,6 +1,6 @@
 // RPC methods for connecting AI CLIs to JL CON (MCP) and for the opt-in folder scan.
-// Every change to another program's config happens only here, only for the owner: after a click, or
-// automatically when the owner turned on "Aceitar tudo" (with a config backup and a one-click undo).
+// Changes to CLI profiles require an explicit owner action.
+// Background discovery cannot authorize a new registration.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -110,7 +110,7 @@ export function integrationMethods(svc: Service, opts: { mcpEnv?: Record<string,
     autoSetup: async (p: Principal, a: Params) => {
       assertCan(p, 'secrets');
       if (!svc.autoApprove()) throw Object.assign(new Error('"Aceitar tudo" está desligado.'), { status: 400 });
-      if (lastAuto && !a.force) return lastAuto;
+      if (lastAuto && !a.force && a.registerMcp !== true) return lastAuto;
       lastAuto = (async () => {
         const inv = await scanWith('full', []);
         const applied: { provider: string; path: string }[] = [];
@@ -125,8 +125,10 @@ export function integrationMethods(svc: Service, opts: { mcpEnv?: Record<string,
           applyToolPaths(svc.state.settings.toolPaths ?? {});
           svc.store.emit({ kind: 'permission', action: 'tool_paths_auto', measured: true, data: { applied } });
         }
+        // Discovery on startup must respect entries removed outside JL CON.
         const mcp = [];
-        for (const pv of MCP_PROVIDERS) {
+        for (const pv of a.registerMcp === true ? MCP_PROVIDERS : []) {
+          if (!svc.autoApprove()) break;
           if (!locateFor(pv)) continue;
           try {
             mcp.push(await connectOne(p, pv, true));

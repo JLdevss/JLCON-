@@ -709,7 +709,7 @@ async function setAcceptAll(on: boolean) {
     'A JL CON passa a aceitar sozinha:',
     '• reatribuir uma tarefa travada para outro agente com o mesmo papel e as mesmas permissões;',
     '• pedidos de controle do desktop, só nas janelas que o próprio agente nomeou e só enquanto a tarefa dele roda;',
-    '• buscar CLIs em todos os discos locais e registrar a JL CON por MCP no Codex, Claude e Gemini (com cópia da configuração antes).',
+    '• buscar CLIs em todos os discos locais. O registro MCP exige uma confirmação separada em Integrações.',
     '',
     'Continua proibido: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre e um agente ampliar as próprias permissões.',
     'Você desliga com um clique, e desligar revoga o controle de janelas concedido automaticamente.',

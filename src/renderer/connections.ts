@@ -48,12 +48,12 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
     <aside><section><h2>Chaves de API</h2><p class="note">${vault?'Conexões de texto com cobrança do provedor. O cofre local guarda a chave e o modelo.':'Abra o aplicativo de desktop para usar o cofre de chaves.'}</p><div id="i-api"></div></section>
     <section><h2>Conectar por MCP</h2><p class="note">Permita que uma CLI crie agentes e missões na JL CON. O controle do desktop ainda depende da sua aprovação.</p>
     <button id="i-mcp">Ver conexões e comandos</button><div id="i-servers"></div></section>
-    <section id="i-auto-box" class="hidden"><h2>Aceitar tudo</h2><p class="note">Busca em todos os discos locais, usa as CLIs encontradas e registra a JL CON por MCP em Codex, Claude e Gemini. Antes de mudar a configuração de uma CLI, uma cópia é guardada em ~/.jlcon/backups.</p>
-    <div id="i-auto" role="status"></div><div class="i-actions"><button id="i-auto-run" class="small">Rodar de novo</button><button id="i-auto-undo" class="small danger">Desfazer conexões automáticas</button></div></section></aside></div>
+    <section id="i-auto-box" class="hidden"><h2>Aceitar tudo</h2><p class="note">Ao abrir, a JL CON procura as CLIs sem alterar seus perfis. Para registrar o MCP em Codex, Claude e Gemini, use o botão abaixo. Antes de mudar a configuração de uma CLI, uma cópia é guardada em ~/.jlcon/backups.</p>
+    <div id="i-auto" role="status"></div><div class="i-actions"><button id="i-auto-run" class="small">Buscar e conectar por MCP</button><button id="i-auto-undo" class="small danger">Desfazer conexões automáticas</button></div></section></aside></div>
     <section class="i-files"><h2>Locais de instalação</h2><p class="note">A busca automática consulta os locais usuais e os atalhos do sistema. A busca ampliada examina nomes nos discos locais, com limite de tempo e profundidade. Nenhum programa encontrado na varredura é aberto automaticamente.</p>
     <div class="i-actions"><button id="i-wide">Buscar nos discos locais</button>${window.jlcon?.pickFolders?'<button id="i-folders">Escolher pastas</button>':''}</div>
     <p id="i-scan" role="status" class="note"></p><div id="i-found"></div></section>`;
-  const button = (sel:string, action:()=>Promise<unknown>)=>{
+  const button = (sel:string, action:()=>Promise<unknown> | void)=>{
     const b=el<HTMLButtonElement>(sel);
     if (!b) return;
     b.onclick=async()=>{b.disabled=true;try{await action();}catch(e){notify((e as Error).message);}finally{b.disabled=false;}};
@@ -179,10 +179,10 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
   const autoSetup=async(force=false)=>{
     if(!autoOn)return;
     const box=el('#i-auto');
-    box.textContent='Aceitar tudo: buscando em todos os discos locais e conectando as CLIs… (pode levar até 2 minutos)';
+    box.textContent=force?'Buscando e conectando as CLIs…':'Procurando CLIs nos discos locais…';
     try{
-      const r=await rpc<AutoResult>('autoSetup',{force});
-      const mcp=r.mcp.map(m=>`${providerNames[m.provider as ProviderId]??m.provider}: ${m.ok?'conectada':m.skipped??'falhou'}`).join(' · ')||'nenhuma CLI com MCP encontrada';
+      const r=await rpc<AutoResult>('autoSetup',{force,registerMcp:force});
+      const mcp=r.mcp.map(m=>`${providerNames[m.provider as ProviderId]??m.provider}: ${m.ok?'conectada':m.skipped??'falhou'}`).join(' · ')||(force?'nenhuma CLI com MCP encontrada':'perfis preservados');
       box.innerHTML=`<p>${r.scannedDirs.toLocaleString('pt-BR')} pastas examinadas${r.truncated?' (limite de tempo alcançado)':''} · ${r.found} instalações encontradas.</p>
         <p>${r.applied.length?'Caminhos usados: '+r.applied.map(a=>`<code>${esc(a.path)}</code>`).join(', '):'Nenhum caminho novo precisou ser usado.'}</p><p>MCP — ${esc(mcp)}</p>`;
       await status();
@@ -194,7 +194,9 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
     // The initial scan and the extended scan share a single worker slot.
     if(on) void firstRefresh.then(() => autoSetup());
   };
-  button('#i-auto-run',()=>autoSetup(true));
+  button('#i-auto-run',()=>{
+    if(confirm('Registrar a JL CON no Codex, Claude e Gemini instalados? Isso altera as configurações dessas CLIs e permite que iniciem missões.')) return autoSetup(true);
+  });
   button('#i-auto-undo',async()=>{
     if(!confirm('Remover das CLIs as conexões MCP que o Aceitar tudo criou? As cópias da configuração continuam em ~/.jlcon/backups.'))return;
     const r=await rpc<{provider:string;ok:boolean}[]>('autoUndo');
