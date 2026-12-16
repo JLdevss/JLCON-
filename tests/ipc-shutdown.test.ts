@@ -77,4 +77,3 @@ describe('cofre e encerramento do motor', () => {
     expect(done).toHaveBeenCalledWith(false);
   });
 });
-

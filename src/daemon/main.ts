@@ -277,4 +277,8 @@ async function runAsMain() {
     sendIpc(process, { type: 'ready', url: d.url, ownerToken: d.ownerToken }, (sent) => { if (!sent) stop(); });
   } else console.log('JL CON daemon em ' + d.url + ' (home: ' + jlconHome() + ')');
 }
-if (isMain) void runAsMain();
+if (isMain) void runAsMain().catch((err: unknown) => {
+  const message = err instanceof Error ? err.message : 'Falha ao iniciar o motor da JL CON.';
+  if (process.send) sendIpc(process, { type: 'error', message }, () => process.exit(1));
+  else { console.error(message); process.exitCode = 1; }
+});

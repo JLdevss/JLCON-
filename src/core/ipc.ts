@@ -16,4 +16,3 @@ export function sendIpc(channel: Channel, message: Serializable, done: (sent: bo
     done(false);
   }
 }
-

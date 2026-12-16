@@ -17,4 +17,3 @@ it('registra cópias simultâneas no mesmo repositório e mantém a fila após u
     for (const [i, d] of dirs.entries()) if (i !== 4) expect(await headOf(d)).toEqual(head);
   } finally { fs.rmSync(dir, { recursive:true, force:true, maxRetries:4 }); }
 }, 30000);
-

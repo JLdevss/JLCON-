@@ -5,7 +5,13 @@ Microempresa de IA no seu computador: você monta uma equipe de agentes com as *
 com entregas verificáveis (diff Git, testes rodados pela própria JL CON, eventos).
 Cada usuário configura suas próprias contas. A CLI ou a API escolhida pode consumir cota e gerar cobranças.
 
-> **0.1.1 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
+> **0.1.2 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
+
+## Histórico e conexão
+
+A JL CON conserva a versão anterior do histórico em `state.backup.json`. Se o arquivo principal estiver ausente ou ilegível, o motor recupera a cópia, guarda o arquivo danificado e pausa as missões em andamento. Nesse caso, revise o histórico, reconecte as CLIs e confira as permissões antes de retomar. Se as duas cópias estiverem danificadas, preserve a pasta de dados e restaure um backup externo. Mantenha os backups em local privado.
+
+O cliente MCP pode iniciar antes do aplicativo. A cada pedido ele confere o endereço local do motor e a credencial daquela conexão. Se houver uma interrupção durante um pedido, consulte o andamento da missão antes de reenviar.
 
 ## Comece pelo painel
 
@@ -33,7 +39,7 @@ Requisitos: Node 22+ (testado com 26.13), Git.
 
 ```powershell
 npm ci
-npm test          # build + testes automatizados (142 em 24 arquivos em 16/12/2026)
+npm test          # build + testes automatizados
 npm run app       # abre o app (Electron)
 npm run web -- --brave   # mesma interface no navegador local (Brave), sem o Electron
 npm run tour      # roteiro automático da sede 3D: cliques e teclas reais, PNGs e clipe em docs/proofs/sede-3d

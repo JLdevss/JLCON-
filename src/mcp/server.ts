@@ -5,8 +5,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { z } from 'zod';
 import { call, resolveConn } from '../client/client.js';
 
-const conn = resolveConn(process.env.JLCON_CLIENT || 'mcp');
-const server = new McpServer({ name: 'jlcon', version: '0.1.0' });
+declare const JLCON_BUILD_VERSION: string;
+const server = new McpServer({ name: 'jlcon', version: JLCON_BUILD_VERSION });
 
 const ok = (v: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(v, null, 2) }] });
 const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const, text: String((e as Error).message ?? e) }] });
@@ -14,6 +14,8 @@ const fail = (e: unknown) => ({ isError: true, content: [{ type: 'text' as const
 function tool<S extends z.ZodRawShape>(name: string, description: string, shape: S, method: string, map?: (a: z.infer<z.ZodObject<S>>) => Record<string, unknown>) {
   server.registerTool(name, { description, inputSchema: shape }, (async (args: z.infer<z.ZodObject<S>>) => {
     try {
+      // A running stdio client can outlive several daemon ports and token rotations.
+      const conn = resolveConn(process.env.JLCON_CLIENT || 'mcp');
       return ok(await call(conn, method, map ? map(args) : (args as Record<string, unknown>)));
     } catch (e) {
       return fail(e);

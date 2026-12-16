@@ -51,6 +51,8 @@ export class Store {
   private listeners = new Set<(e: JlEvent) => void>();
   private eventsFile: string;
   private stateFile: string;
+  private backupFile: string;
+  private committed?: string;
   private recent: JlEvent[] = [];
 
   constructor(dir = jlconHome()) {
@@ -58,27 +60,76 @@ export class Store {
     fs.mkdirSync(dir, { recursive: true });
     this.stateFile = path.join(dir, 'state.json');
     this.eventsFile = path.join(dir, 'events.jsonl');
-    this.state = fs.existsSync(this.stateFile) ? { ...emptyState(), ...JSON.parse(fs.readFileSync(this.stateFile, 'utf8')) } : emptyState();
+    this.backupFile = path.join(dir, 'state.backup.json');
+    const primary = this.readState(this.stateFile);
+    const backup = primary && fs.existsSync(this.backupFile) ? undefined : this.readState(this.backupFile);
+    const recovering = !primary && !!backup;
+    if (!primary && !backup && (fs.existsSync(this.stateFile) || fs.existsSync(this.backupFile))) {
+      throw new Error('Histórico inválido. Preserve a pasta ' + dir + ' e restaure uma cópia válida de state.json.');
+    }
+    this.state = primary ?? backup ?? emptyState();
+    if (primary) this.committed = JSON.stringify(primary, null, 2);
     if (fs.existsSync(this.eventsFile)) {
-      const lines = fs.readFileSync(this.eventsFile, 'utf8').trim().split('\n').filter(Boolean);
-      this.recent = lines.slice(-5000).map((l) => JSON.parse(l));
+      const raw = fs.readFileSync(this.eventsFile, 'utf8');
+      const lines = raw.split('\n').filter((l) => l.trim());
+      for (const line of lines.slice(-5000)) {
+        try {
+          const ev = JSON.parse(line);
+          if (ev && typeof ev.ts === 'string') this.recent.push(ev);
+        } catch { /* Keep incomplete records on disk. Never hide the valid history after them. */ }
+      }
+      if (raw && !raw.endsWith('\n')) fs.appendFileSync(this.eventsFile, '\n');
+    }
+    if (recovering) {
+      // An older snapshot must not restart jobs or bring revoked access back to life.
+      for (const m of this.state.missions) if (m.status === 'running') m.status = 'paused';
+      for (const g of this.state.grants) if (g.status === 'granted' || g.status === 'pending') g.status = 'revoked';
+      this.state.clients = [];
+      this.state.settings.autoApprove = { enabled: false };
+      if (fs.existsSync(this.stateFile)) fs.copyFileSync(this.stateFile, this.stateFile + '.' + newId('corrupt'), fs.constants.COPYFILE_EXCL);
+      this.save();
+      this.emit({ kind: 'action', action: 'state_recovered', measured: true, data: { message: 'Histórico recuperado da cópia local. Revise as missões e reconecte as CLIs.' } });
     }
   }
 
+  private readState(file: string): State | undefined {
+    if (!fs.existsSync(file)) return;
+    const raw = fs.readFileSync(file, 'utf8');
+    let data: State;
+    try { data = JSON.parse(raw); } catch { return; }
+    if (typeof data?.version === 'number' && data.version > 1) throw new Error('Histórico de uma versão mais recente. Atualize a JL CON.');
+    if (data?.version !== 1 || !Number.isInteger(data.settings?.maxGlobalSessions)) return;
+    for (const k of ['missions', 'agents', 'sessions', 'tasks', 'grants'] as const) {
+      if (!Array.isArray(data[k]) || data[k].some((v) => !v || typeof v.id !== 'string')) return;
+    }
+    for (const k of ['chat', 'reports', 'proposals', 'clients'] as const) if (k in data && !Array.isArray(data[k])) return;
+    return { ...emptyState(), ...data };
+  }
+
   save(): void {
-    // Per-process temp file (two writers must never rename each other's file) + short retry: on Windows an
-    // antivirus/indexer can briefly lock the target and rename fails with EPERM/EBUSY.
-    const tmp = `${this.stateFile}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.state, null, 2));
-    for (let i = 0; ; i++) {
-      try {
-        fs.renameSync(tmp, this.stateFile);
-        return;
-      } catch (e) {
-        const code = (e as NodeJS.ErrnoException).code;
-        if (i >= 8 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw e;
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (i + 1));
+    const next = JSON.stringify(this.state, null, 2);
+    if (this.committed === next && fs.existsSync(this.stateFile) && fs.existsSync(this.backupFile)) return;
+    if (this.committed || !fs.existsSync(this.backupFile)) this.writeAtomic(this.backupFile, this.committed ?? next);
+    if (this.committed !== next || !fs.existsSync(this.stateFile)) this.writeAtomic(this.stateFile, next);
+    this.committed = next;
+  }
+
+  private writeAtomic(file: string, text: string): void {
+    const tmp = file + '.' + newId('save') + '.tmp';
+    try {
+      fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx', flush: true });
+      for (let i = 0; ; i++) {
+        try {
+          fs.renameSync(tmp, file);
+          return;
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException).code;
+          if (i >= 8 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw e;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25 * (i + 1));
+        }
       }
+    } finally {
+      fs.rmSync(tmp, { force: true });
     }
   }
 

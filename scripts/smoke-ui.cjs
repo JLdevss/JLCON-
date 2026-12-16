@@ -34,11 +34,23 @@ async function until(fn, timeout = 15000) {
   } while (Date.now() < end);
   return false;
 }
+// A hidden window can lose its compositor surface for a frame while resizing.
+async function captureFrame() {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+    } catch (error) {
+      if (attempt >= 3 || error.message !== 'UnknownVizError') throw error;
+      win.webContents.invalidate();
+      await wait(250 * (attempt + 1));
+    }
+  }
+}
 async function capture(name) {
   win.webContents.invalidate();
-  await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+  await captureFrame();
   await wait(360);
-  const image = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+  const image = await captureFrame();
   if (image.isEmpty()) throw new Error('Captura vazia em ' + name);
   fs.writeFileSync(path.join(out, name + '.png'), image.toPNG());
   report.screenshots.push({ file: name + '.png', ...image.getSize() });
