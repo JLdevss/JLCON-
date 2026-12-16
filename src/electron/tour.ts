@@ -37,8 +37,8 @@ export async function runTour(win: BrowserWindow, rpc: Rpc, dir: string) {
     if (!r) throw new Error(`não achei ${sel}`);
     await click(r.x, r.y);
   };
-  const view = () => js<{ mode: string; floor?: number; id?: string }>('window.__jl.view()');
-  const agents = () => js<{ id: string; name: string; state: string; floor: number; simulated: boolean }[]>('window.__jl.agents()');
+  const view = () => js<{ mode: string; floor?: string; id?: string }>('window.__jl.view()');
+  const agents = () => js<{ id: string; name: string; state: string; floor: string; simulated: boolean }[]>('window.__jl.agents()');
   const settle = async () => {
     await sleep(250);
     for (let i = 0; i < 40 && (await js<boolean>('window.__jl.flying()')); i++) await sleep(100);
@@ -59,14 +59,15 @@ export async function runTour(win: BrowserWindow, rpc: Rpc, dir: string) {
   check('visão geral com gerente e 4 agentes', (await view()).mode === 'overview' && team.length === 4, { view: await view(), team: team.map((a) => `${a.name}@${a.floor}`) });
   await shot('01-visao-geral.png');
 
-  // clip: overview → Engenharia (key 2) → click on Ana's character → camera lands at her desk
+  // clip: overview → Térreo (key T: nobody has work yet, so everyone is there) → click on Ana → camera lands at her desk
+  check('sem projeto: prédio só com Térreo e Direção, todos no Térreo', team.every((a) => a.floor === 'terreo'), await js('window.__jl.floors()'));
   const clip = js<string>('window.__jl.record(6500)');
   await sleep(500);
-  await key('2');
+  await key('t');
   await settle();
   const v2 = await view();
-  check('zoom no andar Engenharia (tecla 2)', v2.mode === 'floor' && v2.floor === 1, v2);
-  await shot('02-andar-engenharia.png');
+  check('zoom no Térreo (tecla T)', v2.mode === 'floor' && v2.floor === 'terreo', v2);
+  await shot('02-terreo.png');
   const ana = team.find((a) => a.name === 'Ana')!;
   const at = await js<{ x: number; y: number }>(`window.__jl.screenOf(${JSON.stringify(ana.id)})`);
   await click(at.x, at.y);
@@ -143,11 +144,15 @@ export async function runTour(win: BrowserWindow, rpc: Rpc, dir: string) {
   check('personagens mudaram de estado pelos eventos', tls.length === 4 && tls.every((tl) => tl.length >= 2 && tl.at(-1) === 'done') && seen.has('working') && seen.has('reviewing'), timeline);
   check('câmera acompanhou quem pegou tarefa', views.filter((v) => v.startsWith('agente:')).length >= 2, views);
 
-  // mid-shot of the whole company, then back to the overview
+  // the mission became floor 01 of the building; zoom into it, then back to the overview
+  const floors = await js<{ key: string; short: string; kind: string }[]>('window.__jl.floors()');
+  check('a missão virou o andar 01 do prédio', floors.some((f) => f.short === '01' && f.kind === 'trabalho'), floors);
   await clickSel('#follow');
-  await key('3');
+  await key('1');
   await settle();
-  await shot('06-operacoes-qa.png');
+  const v3 = await view();
+  check('zoom no andar 01 do projeto (tecla 1)', v3.mode === 'floor' && String(v3.floor).startsWith('p:'), v3);
+  await shot('06-andar-01-do-projeto.png');
   await key('0');
   await settle();
   check('voltar à visão geral (tecla 0)', (await view()).mode === 'overview', await view());

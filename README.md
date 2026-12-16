@@ -21,7 +21,7 @@ npm run tour      # roteiro automático da sede 3D: cliques e teclas reais, PNGs
 
 ### Sede 3D — a tela principal
 
-O Prédio é uma sede em 3D (Three.js) cortada na frente, com três andares: **Direção** (Gerente Geral, quadro do plano, sala de reunião), **Engenharia** e **Operações/QA**. O andar de cada agente vem da função dele (implementação/pesquisa → Engenharia; testes, revisão, documentação → Operações/QA); o perfil não muda.
+O Prédio é uma sede em 3D (Three.js) cortada na frente, que cresce **um andar por projeto**: embaixo o **Térreo** (quem está livre fica ali), no meio os andares **01, 02, …** (um por missão, na ordem em que foram criadas, até 9 no prédio; os terminados mais antigos saem do prédio e continuam no histórico) e no topo a **Direção** (Gerente Geral, quadro do plano, sala de reunião). Cada agente senta no andar do projeto em que tem tarefa ativa; ao entregar, comemora na mesa por 3 minutos e desce para o Térreo. As abas no topo seguem o prédio ("Prédio — todos os andares", Térreo, 01, 02, …, Direção; teclas 1–9, T e D) e uma frase resume quem trabalha em qual andar. A opção "andares: um por IA" troca para um andar por provedor (Codex, Claude, Gemini…). As regras ficam em `src/renderer/hq-layout.ts` (`planBuilding`).
 
 - Mouse/trackpad: arrastar gira, botão direito ou Shift move, roda/pinça dá zoom.
 - Teclado: `1` `2` `3` andares, `0`/`Esc` visão geral, `←`/`→` próximo agente, `F` liga/desliga "acompanhar".

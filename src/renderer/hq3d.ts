@@ -1,10 +1,10 @@
-// JL CON headquarters in 3D: a cut-away three-storey office (Direção, Engenharia, Operações/QA) with
-// procedural low-poly characters. Pure view layer — it only renders what app.ts hands it (agent ids,
+// JL CON headquarters in 3D: a cut-away office building that grows one storey per project (Térreo at the bottom,
+// one floor per project in the middle, Direção on top) with procedural low-poly characters. Pure view layer — it only renders what app.ts hands it (agent ids,
 // states derived from real events) and reports picks back. No business logic lives here.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { AgentLook } from '../core/types.js';
-import { BUILDING, FLOORS, deskSlots, type FloorIndex } from './hq-layout.js';
+import { BUILDING, deskSlots, type FloorDef } from './hq-layout.js';
 
 export type HqState = 'idle' | 'waiting' | 'working' | 'blocked' | 'reviewing' | 'done';
 export interface HqAgent {
@@ -16,11 +16,12 @@ export interface HqAgent {
   state: HqState;
   bubble?: string;
   simulated: boolean;
-  floor: FloorIndex;
+  /** floor key from planBuilding(): 'terreo', 'p:<missionId>', 'ia:<provider>' */
+  floor: string;
   deskClicks: number;
 }
 export interface HqManager { state: 'idle' | 'working' | 'alert' | 'done'; bubble?: string; board: string[]; planLabel?: string }
-export type HqView = { mode: 'overview' } | { mode: 'floor'; floor: FloorIndex } | { mode: 'agent'; id: string; floor: FloorIndex };
+export type HqView = { mode: 'overview' } | { mode: 'floor'; floor: string } | { mode: 'agent'; id: string; floor: string };
 
 const { width: W, depth: D, storey: H } = BUILDING;
 export const STATE_COLOR: Record<HqState, string> = { idle: '#7b8494', waiting: '#f5c451', working: '#4fd1c5', blocked: '#f05252', reviewing: '#b38cff', done: '#5ee0a0' };
@@ -210,11 +211,11 @@ function signTexture(text: string, sub?: string) {
     g.textAlign = 'left';
     g.fillStyle = '#f1f3f6';
     g.font = `800 72px ${FONT}`;
-    g.fillText(text, 172, sub ? 104 : 126);
+    g.fillText(fit(g, text, 820), 172, sub ? 104 : 126);
     if (sub) {
       g.fillStyle = '#a3abb9';
       g.font = `500 38px ${FONT}`;
-      g.fillText(sub, 174, 156);
+      g.fillText(fit(g, sub, 820), 174, 156);
     }
   });
   if (!JL_MARK.complete)
@@ -466,7 +467,15 @@ function desk(id: string, color: string, wide = false): Desk {
 }
 
 // ───────── the scene ─────────
-interface Slot { person: Person; desk: Desk; data: HqAgent; standing: number; floor: FloorIndex }
+interface Slot { person: Person; desk: Desk; data: HqAgent; standing: number; floor: string }
+/** One storey of the building. `lift` > 0 while it moves up out of the way of a lower floor in focus. */
+interface Storey { def: FloorDef; group: THREE.Group; sign: THREE.Mesh; signSig: string; lift: number; order: string[]; vacant: THREE.Group[] }
+const DEFAULT_FLOORS: FloorDef[] = [
+  { key: 'terreo', kind: 'terreo', level: 0, short: 'T', name: 'Térreo · descanso' },
+  { key: 'direcao', kind: 'direcao', level: 1, short: 'D', name: 'Direção' },
+];
+const TINTS = ['#a3b0bf', '#9fbfae', '#b4a9c4', '#a9bcc8', '#bfb39f'];
+const MISSION_STATUS: Record<string, string> = { draft: 'rascunho', running: 'em andamento', paused: 'pausado', done: 'concluído', failed: 'precisa de decisão', cancelled: 'cancelado' };
 type Tween = { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; start: number; dur: number };
 
 export class HQ {
@@ -474,13 +483,13 @@ export class HQ {
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(38, 1, 0.1, 400);
   readonly controls: OrbitControls;
-  private floors: THREE.Group[] = [];
-  private lift = [0, 0, 0];
+  private storeys = new Map<string, Storey>();
   private slots = new Map<string, Slot>();
-  private order: string[][] = [[], [], []];
-  private vacant: THREE.Group[][] = [[], [], []];
-  private mgr: Slot;
-  private board: THREE.Mesh;
+  private mgr!: Slot;
+  private board!: THREE.Mesh;
+  private levels = 0;
+  private buildingSig = '';
+  private sun!: THREE.DirectionalLight;
   private boardSig = '';
   private tween?: Tween;
   private view: HqView = { mode: 'overview' };
@@ -511,7 +520,7 @@ export class HQ {
     this.renderer.toneMappingExposure = 1.05;
     host.appendChild(this.renderer.domElement);
     this.renderer.domElement.tabIndex = 0;
-    this.renderer.domElement.setAttribute('aria-label', 'Sede 3D da JL CON. Teclas 1 a 3 escolhem o andar; 0 ou Esc volta à visão geral.');
+    this.renderer.domElement.setAttribute('aria-label', 'Sede 3D da JL CON. Um andar por projeto: teclas 1 a 9 escolhem o andar, T o térreo, D a Direção; 0 ou Esc volta à visão geral.');
 
     this.scene.background = new THREE.Color('#0d1016');
     this.scene.fog = new THREE.Fog('#0d1016', 70, 150);
@@ -526,11 +535,8 @@ export class HQ {
 
     this.lights();
     this.ground();
-    for (let i = 0; i < 3; i++) this.buildFloor(i as FloorIndex);
-    this.board = this.buildDirecao();
-    this.mgr = this.buildManager();
-    this.layoutFloor(1);
-    this.layoutFloor(2);
+    this.setBuilding(DEFAULT_FLOORS);
+    this.tween = undefined;
     this.camera.position.copy(this.overviewPose().p);
     this.controls.target.copy(this.overviewPose().t);
 
@@ -550,6 +556,7 @@ export class HQ {
     Object.assign(sun.shadow.camera, { left: -24, right: 24, top: 24, bottom: -24, near: 1, far: 90 });
     sun.shadow.bias = -0.0006;
     this.scene.add(sun);
+    this.sun = sun;
     const fill = new THREE.DirectionalLight('#9fc2ff', 0.5);
     fill.position.set(-20, 12, 18);
     this.scene.add(fill);
@@ -578,14 +585,57 @@ export class HQ {
     this.scene.add(sign, box(5.4, 0.12, 0.3, '#2b2f38', -10.5, 0.36, D / 2 + 4.1).rotateY(0.35));
   }
 
-  private buildFloor(i: FloorIndex) {
-    const f = FLOORS[i];
+  /** Rebuilds the stack from planBuilding(): new projects add storeys, finished ones that left the plan are removed,
+   *  and everything above moves up or down. Agents and their desks are kept (update() re-seats them). */
+  setBuilding(defs: FloorDef[]) {
+    const sig = JSON.stringify(defs);
+    if (sig === this.buildingSig) return; // called on every refresh; only real changes touch the scene
+    this.buildingSig = sig;
+    const keep = new Set(defs.map((d) => d.key));
+    for (const [key, st] of this.storeys)
+      if (!keep.has(key)) {
+        for (const id of st.order) this.slots.get(id)?.desk.group.removeFromParent(); // re-seated by the next update()
+        st.group.removeFromParent();
+        (st.sign.material as THREE.MeshBasicMaterial).map?.dispose();
+        this.leds = this.leds.filter((l) => l.parent !== st.group);
+        this.storeys.delete(key);
+      }
+    defs.forEach((d, i) => {
+      const st = this.storeys.get(d.key);
+      if (!st) return this.buildFloor(d, i);
+      const moved = st.def.level !== d.level;
+      st.def = d;
+      st.group.userData.baseY = d.level * H;
+      if (moved) st.group.position.y = d.level * H + st.lift * 16;
+      this.paintSign(st);
+    });
+    const levels = defs.length;
+    const grew = levels !== this.levels;
+    this.levels = levels;
+    this.controls.maxDistance = Math.max(85, levels * H * 3.2);
+    (this.scene.fog as THREE.Fog).far = Math.max(150, levels * H * 6);
+    const half = Math.max(24, (levels * H) / 2 + 8); // shadows reach the top storeys too
+    Object.assign(this.sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, far: Math.max(90, levels * H * 3) });
+    this.sun.shadow.camera.updateProjectionMatrix();
+    const v = this.view;
+    if (v.mode !== 'overview' && !this.storeys.has(v.floor)) this.overview();
+    else if (grew && v.mode === 'overview' && !this.tween) this.fly(this.overviewPose(), 900);
+    else this.setView(v); // lift levels follow the new numbering
+  }
+
+  /** Floors in the building, bottom to top. */
+  getFloors(): FloorDef[] {
+    return [...this.storeys.values()].map((s) => s.def).sort((a, b) => a.level - b.level);
+  }
+
+  private buildFloor(f: FloorDef, idx: number) {
     const g = new THREE.Group();
     g.position.y = f.level * H;
     g.userData.baseY = g.position.y;
-    const tint = ['#cfae84', '#a3b0bf', '#9fbfae'][i];
+    g.userData.floor = f.key;
+    const tint = f.kind === 'terreo' ? '#9fbfae' : f.kind === 'direcao' ? '#cfae84' : TINTS[idx % TINTS.length];
     const slab = box(W, 0.3, D, tint, 0, -0.15, 0);
-    slab.userData.floor = i;
+    slab.userData.floor = f.key;
     g.add(slab);
     g.add(box(W + 0.12, 0.16, 0.16, '#a3e635', 0, -0.08, D / 2, { emissive: '#a3e635', ei: 0.25 }));
     g.add(box(0.16, 0.16, D, '#a3e635', W / 2, -0.08, 0, { emissive: '#a3e635', ei: 0.25 }));
@@ -594,24 +644,49 @@ export class HQ {
     // walls with windows (back + left); front and right are cut away so we can look inside
     const wall = '#e6e1d6';
     const back = box(W, H - 0.3, 0.22, wall, 0, (H - 0.3) / 2, -D / 2);
-    back.userData.floor = i;
+    back.userData.floor = f.key;
     const left = box(0.22, H - 0.3, D, wall, -W / 2, (H - 0.3) / 2, 0);
-    left.userData.floor = i;
+    left.userData.floor = f.key;
     g.add(back, left);
     const glass = { emissive: '#9ccaf5', ei: 0.55, rough: 0.2 };
-    for (let k = 0; k < 6; k++) if (!(i === 0 && (k === 2 || k === 3))) g.add(box(2.6, 1.7, 0.05, '#7fa7cf', -10 + k * 4.2, 2.1, -D / 2 + 0.13, glass));
+    for (let k = 0; k < 6; k++) if (!(f.kind === 'terreo' && (k === 2 || k === 3))) g.add(box(2.6, 1.7, 0.05, '#7fa7cf', -10 + k * 4.2, 2.1, -D / 2 + 0.13, glass));
     for (let k = 0; k < 2; k++) g.add(box(0.05, 1.7, 3.2, '#7fa7cf', -W / 2 + 0.13, 2.1, -3.2 + k * 6.4, glass));
     for (const [x, z] of [[W / 2 - 0.2, D / 2 - 0.2], [W / 2 - 0.2, -D / 2 + 0.2], [-W / 2 + 0.2, D / 2 - 0.2]]) g.add(box(0.4, H - 0.3, 0.4, '#bfc4cc', x, (H - 0.3) / 2, z));
     // ceiling lights of the room below hang under this slab (they lift away with it)
-    if (f.level > 0) for (let k = 0; k < 4; k++) g.add(box(3.2, 0.06, 0.4, '#fff', -6 + k * 5.4, -0.42, 0.6, { emissive: '#fff6e0', ei: 1.4 }));
-    // department sign on the back wall
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.9), new THREE.MeshBasicMaterial({ map: signTexture(FLOORS[i].name.toUpperCase()), toneMapped: false }));
+    if (f.kind !== 'terreo') for (let k = 0; k < 4; k++) g.add(box(3.2, 0.06, 0.4, '#fff', -6 + k * 5.4, -0.42, 0.6, { emissive: '#fff6e0', ei: 1.4 }));
+    // floor sign on the back wall: number + project (or AI) name
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(4.6, 0.9), new THREE.MeshBasicMaterial({ toneMapped: false }));
     sign.position.set(9.2, H - 0.95, -D / 2 + 0.14);
     g.add(sign);
-    if (i === 1) this.furnishEngenharia(g);
-    if (i === 2) this.furnishOperacoes(g);
-    this.floors[i] = g;
+    const st: Storey = { def: f, group: g, sign, signSig: '', lift: 0, order: [], vacant: [] };
+    this.storeys.set(f.key, st);
+    this.paintSign(st);
     this.scene.add(g);
+    if (f.kind === 'trabalho') {
+      this.furnishEngenharia(g);
+      this.layoutFloor(f.key);
+    }
+    if (f.kind === 'terreo') {
+      this.furnishOperacoes(g);
+      this.layoutFloor(f.key);
+    }
+    if (f.kind === 'direcao') {
+      this.board = this.buildDirecao(g);
+      if (this.boardSig) setMap(this.board, boardTexture(...(JSON.parse(this.boardSig) as [string[], string | undefined])));
+      if (this.mgr) {
+        g.add(this.mgr.desk.group);
+      } else this.mgr = this.buildManager(g);
+    }
+  }
+
+  private paintSign(st: Storey) {
+    const f = st.def;
+    const [text, sub] =
+      f.kind === 'terreo' ? ['TÉRREO', 'descanso · quem está livre fica aqui'] : f.kind === 'direcao' ? ['DIREÇÃO', 'Gerente Geral'] : [`${f.short} · ${f.name}`, f.provider ? 'andar da IA' : MISSION_STATUS[f.status ?? ''] ?? 'projeto'];
+    const sig = text + '|' + sub;
+    if (sig === st.signSig) return;
+    st.signSig = sig;
+    setMap(st.sign, signTexture(text, sub));
   }
 
   private furnishEngenharia(g: THREE.Group) {
@@ -656,8 +731,7 @@ export class HQ {
     g.add(plant(-12, 3.6, 1.2), plant(12, -5.6, 1.3), plant(12.1, 5.8, 1));
   }
 
-  private buildDirecao(): THREE.Mesh {
-    const g = this.floors[0];
+  private buildDirecao(g: THREE.Group): THREE.Mesh {
     // plan board, meeting table, bookshelf, lounge
     const board = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 2.38), new THREE.MeshBasicMaterial({ map: boardTexture(['Sem missão ainda']), toneMapped: false }));
     board.position.set(-1.2, 2.05, -D / 2 + 0.15);
@@ -677,23 +751,23 @@ export class HQ {
     g.add(box(2.6, 0.45, 0.9, '#7a3b3b', -9.5, 0.25, 4.8), box(2.6, 0.6, 0.22, '#6a3232', -9.5, 0.62, 5.25), box(1.2, 0.35, 0.7, '#5b3f2c', -9.5, 0.18, 3.4));
     g.add(plant(-12, 0.6, 1.4), plant(11.8, -5.6, 1.3), plant(11.8, 5.6, 1.1));
     // the company logo on the "roof" edge
-    const logo = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.17), new THREE.MeshBasicMaterial({ map: signTexture('JL CON', 'Direção · Engenharia · Operações/QA'), toneMapped: false, side: THREE.DoubleSide }));
+    const logo = new THREE.Mesh(new THREE.PlaneGeometry(6, 1.17), new THREE.MeshBasicMaterial({ map: signTexture('JL CON', 'um andar por projeto'), toneMapped: false, side: THREE.DoubleSide }));
     logo.position.set(6.8, H + 0.35, -D / 2 + 0.05);
     g.add(logo, box(6.2, 0.1, 0.12, '#2b2f38', 6.8, H - 0.28, -D / 2 + 0.05));
     return board;
   }
 
-  private buildManager(): Slot {
+  private buildManager(floor: THREE.Group): Slot {
     const look: Required<AgentLook> = { skin: '#d9a77f', hair: '#9a9a9a', hairStyle: 'curto', outfit: 'terno', accessory: 'oculos', pants: '#262b36' };
     const d = desk('manager', '#a3e635', true);
     d.group.position.set(-5.2, 0, -2.8);
-    this.floors[0].add(d.group);
+    floor.add(d.group);
     const p = makePerson('manager', look, '#a3e635', { manager: true });
     p.root.userData.agentId = 'manager';
     d.group.userData.agentId = 'manager';
     d.group.add(p.root);
-    const data: HqAgent = { id: 'manager', name: 'Gerente Geral', role: 'Direção · distribui as tarefas', color: '#a3e635', look, state: 'idle', simulated: false, floor: 0, deskClicks: 0 };
-    const slot: Slot = { person: p, desk: d, data, standing: 0, floor: 0 };
+    const data: HqAgent = { id: 'manager', name: 'Gerente Geral', role: 'Direção · distribui as tarefas', color: '#a3e635', look, state: 'idle', simulated: false, floor: 'direcao', deskClicks: 0 };
+    const slot: Slot = { person: p, desk: d, data, standing: 0, floor: 'direcao' };
     this.paintSlot(slot, true);
     return slot;
   }
@@ -712,21 +786,24 @@ export class HQ {
     }
 
     const seen = new Set<string>();
-    const relayout = new Set<FloorIndex>();
-    for (const a of agents) {
+    const relayout = new Set<string>();
+    for (const a0 of agents) {
+      const a = this.storeys.has(a0.floor) ? a0 : { ...a0, floor: 'terreo' };
       seen.add(a.id);
       const s = this.slots.get(a.id);
       if (!s) {
-        this.order[a.floor].push(a.id);
+        this.storeys.get(a.floor)!.order.push(a.id);
         relayout.add(a.floor);
         this.slots.set(a.id, this.makeSlot(a));
         continue;
       }
       const visual = JSON.stringify([a.look, a.color]) !== JSON.stringify([s.data.look, s.data.color]);
-      if (a.floor !== s.floor) {
-        this.order[s.floor] = this.order[s.floor].filter((x) => x !== a.id);
+      if (a.floor !== s.floor || !s.desk.group.parent) {
+        const from = this.storeys.get(s.floor);
+        if (from) from.order = from.order.filter((x) => x !== a.id);
         relayout.add(s.floor);
-        this.order[a.floor].push(a.id);
+        const to = this.storeys.get(a.floor)!;
+        if (!to.order.includes(a.id)) to.order.push(a.id);
         relayout.add(a.floor);
       }
       if (visual) {
@@ -742,7 +819,8 @@ export class HQ {
     }
     for (const [id, s] of this.slots)
       if (!seen.has(id)) {
-        this.order[s.floor] = this.order[s.floor].filter((x) => x !== id);
+        const from = this.storeys.get(s.floor);
+        if (from) from.order = from.order.filter((x) => x !== id);
         relayout.add(s.floor);
         this.disposeSlot(s);
         this.slots.delete(id);
@@ -756,7 +834,7 @@ export class HQ {
     p.root.userData.agentId = a.id;
     d.group.userData.agentId = a.id; // clicking the workstation also selects its owner
     d.group.add(p.root);
-    this.floors[a.floor].add(d.group);
+    this.storeys.get(a.floor)?.group.add(d.group);
     const s: Slot = { person: p, desk: d, data: a, standing: a.state === 'done' ? 1 : 0, floor: a.floor };
     this.paintSlot(s, true);
     return s;
@@ -770,27 +848,30 @@ export class HQ {
     }
   }
 
-  /** Every work floor shows at least 8 workstations; agents take the front ones first, the rest stay vacant
-   *  (ready for more hires). More than 8 agents → more, tighter rows on the same floor. */
-  private layoutFloor(f: FloorIndex) {
-    if (f === 0) return;
-    const ids = this.order[f];
-    const pos = deskSlots(Math.max(8, ids.length))
+  /** Every project floor shows at least 8 workstations; agents take the front ones first, the rest stay vacant
+   *  (ready for more hires). More than 8 agents → more, tighter rows on the same floor. The Térreo has no vacant desks. */
+  private layoutFloor(key: string) {
+    const st = this.storeys.get(key);
+    if (!st || st.def.kind === 'direcao') return;
+    const ids = st.order.filter((id) => this.slots.has(id));
+    st.order = ids;
+    // the Térreo is the rest area: no empty desks waiting there, only the people who are free
+    const pos = deskSlots(Math.max(st.def.kind === 'terreo' ? 0 : 8, ids.length))
       .map((p, i) => ({ ...p, i }))
       .sort((a, b) => b.z - a.z || a.x - b.x);
     ids.forEach((id, i) => {
       const s = this.slots.get(id)!;
-      if (s.desk.group.parent !== this.floors[f]) this.floors[f].add(s.desk.group);
-      s.floor = f;
+      if (s.desk.group.parent !== st.group) st.group.add(s.desk.group);
+      s.floor = key;
       s.desk.group.position.set(pos[i].x, 0, pos[i].z - 0.6);
     });
-    for (const v of this.vacant[f]) v.removeFromParent();
-    this.vacant[f] = pos.slice(ids.length).map((p) => {
-      const d = desk(`vaga-${f}-${p.i}`, '#59606b');
+    for (const v of st.vacant) v.removeFromParent();
+    st.vacant = pos.slice(ids.length).map((p) => {
+      const d = desk(`vaga-${key}-${p.i}`, '#59606b');
       (d.screen.material as THREE.MeshStandardMaterial).emissive = new THREE.Color('#151920');
       (d.lamp.material as THREE.MeshStandardMaterial).emissive = new THREE.Color('#222');
       d.group.position.set(p.x, 0, p.z - 0.6);
-      this.floors[f].add(d.group);
+      st.group.add(d.group);
       return d.group;
     });
   }
@@ -810,11 +891,15 @@ export class HQ {
   }
 
   // ── camera ──
+  /** Frames the whole building; the camera backs off as storeys are added. */
   private overviewPose() {
-    return { p: new THREE.Vector3(20, 13.5, 27), t: new THREE.Vector3(1.5, H * 1.0, 1.5) };
+    const top = Math.max(3, this.levels) * H;
+    const k = Math.pow(Math.max(1, top / (3 * H)), 0.85);
+    const t = new THREE.Vector3(1.5, top * 0.38, 1.5);
+    return { p: t.clone().add(new THREE.Vector3(18.5 * k, 8.2 * k, 25.5 * k)), t };
   }
-  private floorPose(f: FloorIndex) {
-    const y = FLOORS[f].level * H;
+  private floorPose(key: string) {
+    const y = (this.storeys.get(key)?.def.level ?? 0) * H;
     return { p: new THREE.Vector3(6.5, y + 8.2, 15.5), t: new THREE.Vector3(1.8, y + 0.7, 1.2) };
   }
   private agentPose(id: string) {
@@ -822,7 +907,8 @@ export class HQ {
     if (!s) return undefined;
     const w = new THREE.Vector3();
     s.person.root.getWorldPosition(w);
-    w.y -= this.floors[s.floor].position.y - this.floors[s.floor].userData.baseY; // ignore lift animation
+    const g = this.storeys.get(s.floor)?.group;
+    if (g) w.y -= g.position.y - g.userData.baseY; // ignore lift animation
     return { p: w.clone().add(new THREE.Vector3(2.9, 2.3, 4.6)), t: w.clone().add(new THREE.Vector3(0.1, 1.0, 0.4)), floor: s.floor };
   }
   private fly(to: { p: THREE.Vector3; t: THREE.Vector3 }, dur = 1150) {
@@ -830,8 +916,8 @@ export class HQ {
   }
   private setView(v: HqView) {
     this.view = v;
-    const lvl = v.mode === 'overview' ? 99 : FLOORS[v.floor].level;
-    FLOORS.forEach((f, i) => (this.lift[i] = f.level > lvl ? 1 : 0)); // floors above the focus get out of the way
+    const lvl = v.mode === 'overview' ? 1e9 : this.storeys.get(v.floor)?.def.level ?? 1e9;
+    for (const st of this.storeys.values()) st.lift = st.def.level > lvl ? 1 : 0; // floors above the focus get out of the way
     this.onView(v);
   }
   getView() {
@@ -841,9 +927,11 @@ export class HQ {
     this.setView({ mode: 'overview' });
     this.fly(this.overviewPose());
   }
-  focusFloor(f: FloorIndex) {
+  focusFloor(f: string) {
+    if (!this.storeys.has(f)) return false;
     this.setView({ mode: 'floor', floor: f });
     this.fly(this.floorPose(f));
+    return true;
   }
   focusAgent(id: string) {
     const pose = this.agentPose(id);
@@ -912,16 +1000,17 @@ export class HQ {
       this.hover = root;
     });
   }
-  private pick(cx: number, cy: number): { agent?: string; floor?: FloorIndex } | undefined {
+  private pick(cx: number, cy: number): { agent?: string; floor?: string } | undefined {
     const r = this.renderer.domElement.getBoundingClientRect();
     this.ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), this.camera);
-    const targets = this.floors.filter((f) => f.visible);
+    const groups = [...this.storeys.values()].map((s) => s.group);
+    const targets = groups.filter((f) => f.visible);
     for (const h of this.ray.intersectObjects(targets, true)) {
       if (h.object instanceof THREE.Sprite) continue;
-      for (let o: THREE.Object3D | null = h.object; o && !this.floors.includes(o as THREE.Group); o = o.parent) if (o.userData.agentId) return { agent: o.userData.agentId };
+      for (let o: THREE.Object3D | null = h.object; o && !groups.includes(o as THREE.Group); o = o.parent) if (o.userData.agentId) return { agent: o.userData.agentId };
       let o: THREE.Object3D | null = h.object;
-      while (o && o.userData.floor === undefined && !this.floors.includes(o as THREE.Group)) o = o.parent;
-      if (o) return { floor: (o.userData.floor ?? this.floors.indexOf(o as THREE.Group)) as FloorIndex };
+      while (o && o.userData.floor === undefined) o = o.parent;
+      if (o) return { floor: o.userData.floor as string };
     }
     return undefined;
   }
@@ -963,8 +1052,8 @@ export class HQ {
       if (k >= 1) this.tween = undefined;
     }
     this.controls.update();
-    this.floors.forEach((g, i) => {
-      const target = this.lift[i] * 16;
+    this.storeys.forEach(({ group: g, lift }) => {
+      const target = lift * 16;
       const cur = g.position.y - g.userData.baseY;
       const next = cur + (target - cur) * Math.min(1, dt * 5);
       g.position.y = g.userData.baseY + next;
