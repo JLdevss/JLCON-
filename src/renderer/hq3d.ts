@@ -187,7 +187,7 @@ function bubbleTexture(text: string, state: HqState) {
     g.fillText(t, 320, 55);
   });
 }
-// The real JL mark (green glass "JL.", the same file as the app icon), drawn on every sign once it loads.
+// Rasterized from the same blue JL CON mark used by the desktop launcher.
 const JL_MARK = new Image();
 JL_MARK.src = 'jl-mark.png';
 function signTexture(text: string, sub?: string) {
@@ -198,7 +198,7 @@ function signTexture(text: string, sub?: string) {
     g.clip();
     if (JL_MARK.complete && JL_MARK.naturalWidth) g.drawImage(JL_MARK, 34, 46, 108, 108);
     else {
-      g.fillStyle = '#a3e635';
+      g.fillStyle = '#247ee8';
       g.fillRect(34, 46, 108, 108);
     }
     g.restore();

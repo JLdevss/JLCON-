@@ -144,6 +144,7 @@ app.whenReady().then(async () => {
     ...(capturing ? { show: false, paintWhenInitiallyHidden: true } : {}),
     backgroundColor: '#0e1014',
     title: 'JL CON',
+    icon: path.join(__dirname, 'jl-mark.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, ...(capturing ? { backgroundThrottling: false, offscreen: true } : {}) },
   });
   mainWin = win;

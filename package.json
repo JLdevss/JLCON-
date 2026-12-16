@@ -1,6 +1,6 @@
 {
   "name": "jlcon",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "JL CON — microempresa de IA local",
   "main": "dist/main.cjs",
   "scripts": {
@@ -13,13 +13,14 @@
     "tour": "npm run build && electron . --tour",
     "jlcon": "node dist/jlcon.mjs",
     "pretest": "npm run build",
-    "icon": "electron scripts/make-icon.cjs",
+    "icon": "node scripts/make-icon.cjs",
     "dist": "npm run build && npm run vendor:deskcrew && electron-builder --win nsis msi --x64 --publish never",
     "vendor:deskcrew": "node scripts/vendor-deskcrew.mjs"
   },
   "license": "UNLICENSED",
   "type": "module",
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "@types/node": "^26.6.12",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
@@ -68,7 +69,7 @@
           ]
         }
       ],
-      "icon": "build/icon.png",
+      "icon": "build/icon.ico",
       "signAndEditExecutable": true
     },
     "msi": {

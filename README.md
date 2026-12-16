@@ -5,7 +5,11 @@ Microempresa de IA no seu computador: você monta uma equipe de agentes com as *
 com entregas verificáveis (diff Git, testes rodados pela própria JL CON, eventos).
 Cada usuário configura suas próprias contas. A CLI ou a API escolhida pode consumir cota e gerar cobranças.
 
-> **0.1.4 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
+> **0.1.5 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
+
+## Marca da JL CON
+
+A marca azul da JL CON é um desenho vetorial em `src/renderer/jl-mark.svg`. Após instalar as dependências, use `npm run icon` para renovar os ícones do Windows, da sede 3D e do site. Para exportar também o monograma transparente e as assinaturas horizontais, execute `npm run icon -- out/marca`.
 
 ## Visual e acessibilidade
 

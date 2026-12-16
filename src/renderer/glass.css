@@ -36,7 +36,7 @@ option,optgroup{background:#102b3c;color:var(--text)}
 }
 .top{position:relative;top:auto;z-index:2;justify-content:space-between;gap:16px;min-height:66px;padding:9px 16px 9px 20px;flex-wrap:wrap}
 .brand{gap:9px;letter-spacing:.09em;font-size:19px;font-weight:760}
-.brand .logo{height:38px;width:38px;border-radius:12px;box-shadow:var(--rim),0 3px 10px #06141642}
+.brand .logo{height:38px;width:38px;border-radius:10px;box-shadow:0 4px 13px #06163459}
 .tabs,.preferences,.mission-label,.side-tabs{display:flex;align-items:center;gap:6px}
 .tabs{margin-right:auto;margin-left:14px;gap:4px}
 .preferences{gap:10px;flex-wrap:wrap}
@@ -97,7 +97,7 @@ main{padding:14px 0 0}
 .side #chat .msg.owner{background:#175560da;border-radius:17px 5px 17px 17px}
 .msg .who{font-weight:600;color:#9adfdc;margin-bottom:4px}
 .empty-chat{margin:auto;text-align:center;font-size:13px;max-width:230px;line-height:1.6}
-.empty-chat::before{content:"";display:block;margin:0 auto 12px;width:54px;height:54px;border-radius:17px;background:center/cover url(jl-mark.png);box-shadow:0 8px 24px #04182350}
+.empty-chat::before{content:"";display:block;margin:0 auto 12px;width:58px;height:58px;border-radius:15px;background:center/cover url(jl-mark.svg);box-shadow:0 8px 24px #04182350}
 #ask{flex:none;border-radius:19px;padding:10px;background:#051e30a6;border:1px solid var(--edge);box-shadow:var(--rim);margin-top:6px}
 #ask textarea{margin:0;border:none;box-shadow:none;background:transparent;padding:4px 5px;min-height:54px;max-height:160px;line-height:1.5;font-size:14px;border-radius:9px;display:block}
 .ask-opts{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px 9px;align-items:center;border-top:1px solid var(--line);padding-top:9px;margin-top:6px}

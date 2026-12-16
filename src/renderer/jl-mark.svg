@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+<title id="title">JL CON</title>
+<desc id="desc">Monograma JL de vidro azul com dois cortes ascendentes, uma curva contínua no J e uma dobra de luz no L.</desc>
+<defs>
+  <path id="tile" d="M256 6C351 6 403 6 441 28C460 39 473 52 484 71C506 109 506 161 506 256S506 403 484 441C473 460 460 473 441 484C403 506 351 506 256 506S109 506 71 484C52 473 39 460 28 441C6 403 6 351 6 256S6 109 28 71C39 52 52 39 71 28C109 6 161 6 256 6Z"/>
+  <path id="J" d="M189 146Q191 133 203 127L260 98Q274 91 271 108L238 300C228 358 191 396 126 396C71 396 39 366 41 316Q41 308 49 304L106 275Q119 268 117 282L115 296C112 316 121 326 137 326C154 326 163 316 167 295Z"/>
+  <path id="L" d="M303 146Q305 133 317 127L374 98Q388 91 385 108L348 317Q347 323 354 323H412Q437 323 465 310Q479 304 474 320L457 370Q449 394 423 394H309C278 394 259 374 264 342Z"/>
+  <clipPath id="tileClip"><use xlink:href="#tile"/></clipPath>
+  <clipPath id="letters"><use xlink:href="#J"/><use xlink:href="#L"/></clipPath>
+  <linearGradient id="base" x2=".82" y2="1">
+    <stop stop-color="#328cea"/><stop offset=".17" stop-color="#103b86"/><stop offset=".39" stop-color="#061d4f"/><stop offset=".67" stop-color="#041338"/><stop offset="1" stop-color="#063584"/>
+  </linearGradient>
+  <radialGradient id="tide" cx=".95" cy=".68" r=".74">
+    <stop stop-color="#1289fa"/><stop offset=".34" stop-color="#0756ef" stop-opacity=".7"/><stop offset="1" stop-color="#001848" stop-opacity="0"/>
+  </radialGradient>
+  <linearGradient id="rim" x1=".14" y1=".02" x2=".82" y2="1">
+    <stop stop-color="#f3ffff"/><stop offset=".1" stop-color="#91e8ff"/><stop offset=".24" stop-color="#3f84ea"/><stop offset=".49" stop-color="#071b57"/><stop offset=".78" stop-color="#347dff"/><stop offset=".93" stop-color="#a4f5ff"/><stop offset="1" stop-color="#4999ff"/>
+  </linearGradient>
+  <linearGradient id="swell" x1=".1" y1=".5" x2=".74" y2=".95">
+    <stop stop-color="#133f99" stop-opacity=".15"/><stop offset=".28" stop-color="#287cff" stop-opacity=".75"/><stop offset=".51" stop-color="#47dcff" stop-opacity=".5"/><stop offset=".6" stop-color="#367fff" stop-opacity=".6"/><stop offset="1" stop-color="#06143d" stop-opacity=".2"/>
+  </linearGradient>
+  <linearGradient id="ice" x1=".02" y1="0" x2=".82" y2="1">
+    <stop stop-color="#80efff"/><stop offset=".22" stop-color="#f8ffff"/><stop offset=".4" stop-color="#86eaff"/><stop offset=".6" stop-color="#3d9bff"/><stop offset=".83" stop-color="#0b5ffb"/><stop offset="1" stop-color="#55c9ff"/>
+  </linearGradient>
+  <linearGradient id="core" gradientUnits="userSpaceOnUse" x1="160" y1="112" x2="311" y2="411">
+    <stop stop-color="#fff"/><stop offset=".21" stop-color="#c1f6ff"/><stop offset=".47" stop-color="#56d1ff"/><stop offset=".74" stop-color="#2387ff"/><stop offset="1" stop-color="#0e48ed"/>
+  </linearGradient>
+  <linearGradient id="bevel" x1=".28" y1="0" x2=".7" y2="1">
+    <stop stop-color="#edffff"/><stop offset=".14" stop-color="#c2faff"/><stop offset=".35" stop-color="#4ac5ff"/><stop offset=".66" stop-color="#003bce"/><stop offset=".85" stop-color="#0d6eff"/><stop offset="1" stop-color="#6adfff"/>
+  </linearGradient>
+  <linearGradient id="flash" x1=".02" y1=".16" x2=".88" y2=".96">
+    <stop stop-color="#fff"/><stop offset=".28" stop-color="#d8faff" stop-opacity=".84"/><stop offset=".64" stop-color="#4dc4ff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity=".6"/>
+  </linearGradient>
+  <linearGradient id="fold" x1=".18" y1=".95" x2=".81" y2=".1">
+    <stop stop-color="#083ced"/><stop offset=".31" stop-color="#127dff"/><stop offset=".67" stop-color="#4ae6ff"/><stop offset="1" stop-color="#faffff"/>
+  </linearGradient>
+  <linearGradient id="edge" x1=".1" y1="0" x2=".58" y2="1">
+    <stop stop-color="#fff"/><stop offset=".37" stop-color="#e6feff"/><stop offset=".7" stop-color="#44bbff"/><stop offset=".92" stop-color="#8bdfff"/><stop offset="1" stop-color="#c3fdff"/>
+  </linearGradient>
+  <radialGradient id="flare">
+    <stop stop-color="white"/><stop offset=".28" stop-color="#b5f9ff" stop-opacity=".84"/><stop offset="1" stop-color="#2aabff" stop-opacity="0"/>
+  </radialGradient>
+</defs>
+<g id="plate">
+  <use xlink:href="#tile" fill="url(#base)" stroke="url(#rim)" stroke-width="8"/>
+  <g clip-path="url(#tileClip)">
+    <path fill="url(#tide)" d="M0 0H512V512H0Z"/>
+    <path d="M-40 178C117 266 255 111 389 55Q476 18 558 26V74C393 34 272 234 101 256Q10 269-40 234Z" fill="url(#swell)" opacity=".65"/>
+    <path d="M-5 228C175 284 287 55 508 41C314 52 194 299-5 232Z" fill="#6ddfff" opacity=".52"/>
+    <path d="M-9 492C140 445 217 454 335 313C382 254 418 158 548 144V287C385 270 404 421 187 510L0 535Z" fill="url(#swell)"/>
+    <path d="M5 485C208 435 264 431 374 262Q438 161 528 156C416 174 422 231 337 329C226 456 158 453 5 485Z" fill="#3bafff" opacity=".72"/>
+    <path d="M100 505C244 482 311 407 373 326S458 228 518 222" fill="none" stroke="#53bdff" stroke-width="2.5" opacity=".45"/>
+    <use xlink:href="#tile" fill="none" stroke="url(#rim)" stroke-width="22" opacity=".19"/>
+    <use xlink:href="#tile" transform="translate(11 11) scale(.95703)" fill="none" stroke="url(#rim)" stroke-width="2.6" opacity=".56"/>
+    <path d="M20 179Q22 30 160 20L237 16C84 8 16 35 20 179Z" fill="#d4faff" opacity=".78"/>
+    <ellipse cx="121" cy="14" rx="101" ry="11" fill="url(#flare)" opacity=".83" transform="rotate(-6 121 14)"/>
+    <ellipse cx="405" cy="494" rx="73" ry="10" fill="url(#flare)" transform="rotate(-12 405 494)"/>
+    <g fill="#001139" stroke="#001035" stroke-width="13" opacity=".56" transform="translate(1 16)"><use xlink:href="#J"/><use xlink:href="#L"/></g>
+  </g>
+</g>
+<g id="monogram" stroke-linejoin="round">
+  <g fill="url(#bevel)" stroke="#1c76ff" stroke-width="3" transform="translate(0 8)"><use xlink:href="#J"/><use xlink:href="#L"/></g>
+  <g clip-path="url(#letters)">
+    <path d="M25 85H486V409H25Z" fill="url(#core)"/>
+    <path d="M277 81L204 414H79L43 349C124 400 180 350 192 274L217 128Z" fill="url(#ice)"/>
+    <path d="M399 62L320 393L252 387C301 347 312 252 322 126Z" fill="url(#ice)"/>
+    <path d="M252 107L220 283C217 301 209 317 195 329C212 302 223 212 238 118Z" fill="url(#flash)" opacity=".4"/>
+    <path d="M353 109L313 317Q310 346 276 358Q293 343 299 314L333 119Z" fill="url(#flash)" opacity=".48"/>
+    <path d="M26 394C92 357 150 415 200 312C215 281 232 256 261 237C209 328 260 397 157 426L36 426Z" fill="url(#fold)"/>
+    <path d="M274 389C298 349 322 322 365 311L491 302L470 394L397 410C352 397 326 367 274 389Z" fill="url(#fold)"/>
+    <path d="M20 298L121 252C94 337 142 366 187 336Q114 401 42 329Z" fill="url(#ice)"/>
+    <path d="M23 318C109 298 116 243 222 219C279 206 341 197 406 103L423 58L19 75Z" fill="url(#flash)" opacity=".97"/>
+    <path d="M160 242C228 199 291 231 384 134C301 232 228 210 160 242Z" fill="#f5ffff" opacity=".89"/>
+    <path d="M253 363Q313 316 391 341Q444 359 483 315Q464 416 374 395L241 409Z" fill="url(#ice)" opacity=".68"/>
+    <path d="M279 375C335 306 411 395 477 313C420 403 342 309 279 375Z" fill="#acfcff"/>
+    <g stroke="url(#bevel)" stroke-width="17" fill="none" opacity=".72"><use xlink:href="#J"/><use xlink:href="#L"/></g>
+    <g stroke="url(#edge)" stroke-width="5" fill="none" opacity=".95"><use xlink:href="#J"/><use xlink:href="#L"/></g>
+    <path d="M266 109L242 248M380 110L346 308" fill="none" stroke="#1767e8" stroke-width="4" opacity=".65"/>
+    <path d="M230 299C218 361 186 385 134 386Q211 389 230 299Z" fill="#acfbff"/>
+    <path d="M47 313L108 282M195 145L258 111M309 145L372 111" stroke="white" stroke-width="4.8" stroke-linecap="round" opacity=".96"/>
+    <path d="M51 333Q64 398 147 384M270 354Q271 387 310 387H417Q441 387 450 370" stroke="#93f4ff" stroke-width="3.5" fill="none" opacity=".88"/>
+    <path d="M198 152L174 290L193 156ZM312 152L281 329L306 157ZM262 118L237 261L264 109ZM377 115L350 259L379 105Z" fill="white" opacity=".83"/>
+    <ellipse cx="200" cy="136" rx="46" ry="28" fill="url(#flare)"/><ellipse cx="321" cy="130" rx="49" ry="24" fill="url(#flare)"/>
+  </g>
+  <g fill="none" stroke="url(#edge)" stroke-width="2.4"><use xlink:href="#J"/><use xlink:href="#L"/></g>
+</g>
+</svg>

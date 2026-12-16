@@ -14,6 +14,6 @@ await Promise.all([
   build({ bundle: true, platform: 'node', target: 'node22', format: 'cjs', external: ['electron'], entryPoints: { main: 'src/electron/main.ts', preload: 'src/electron/preload.ts' }, outdir: 'dist', outExtension: { '.js': '.cjs' }, logLevel: 'warning' }),
   build({ bundle: true, platform: 'browser', target: 'chrome130', format: 'iife', entryPoints: { renderer: 'src/renderer/app.ts' }, outdir: 'dist', logLevel: 'warning' }),
 ]);
-for (const f of ['index.html', 'styles.css', 'jl-mark.png']) fs.copyFileSync(`src/renderer/${f}`, `dist/${f}`);
+for (const f of ['index.html', 'styles.css', 'jl-mark.svg', 'jl-mark.png']) fs.copyFileSync(`src/renderer/${f}`, `dist/${f}`);
 fs.appendFileSync('dist/styles.css', '\n' + fs.readFileSync('src/renderer/glass.css', 'utf8'));
 console.log('build ok');
