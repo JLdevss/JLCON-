@@ -47,7 +47,7 @@ try {
   const exe = path.join(tmp, 'deskcrew.exe');
   if (sha(exe) !== EXE_SHA256) fail('deskcrew.exe dentro do zip não confere com o hash fixado. Nada foi copiado.');
   if (!fs.readFileSync(path.join(tmp, 'LICENSE'), 'utf8').startsWith('MIT License')) fail('LICENSE do Deskcrew inesperada. Nada foi copiado.');
-  fs.rmSync(out, { recursive: true, force: true });
+  // Preserve unrelated local files. The package includes only the three named assets.
   fs.mkdirSync(out, { recursive: true });
   fs.copyFileSync(exe, path.join(out, 'deskcrew.exe'));
   fs.copyFileSync(path.join(tmp, 'LICENSE'), path.join(out, 'LICENSE'));

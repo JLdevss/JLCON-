@@ -5,7 +5,13 @@ Microempresa de IA no seu computador: você monta uma equipe de agentes com as *
 com entregas verificáveis (diff Git, testes rodados pela própria JL CON, eventos).
 Cada usuário configura suas próprias contas. A CLI ou a API escolhida pode consumir cota e gerar cobranças.
 
-> **0.1.3 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
+> **0.1.4 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
+
+## Visual e acessibilidade
+
+A sede e o material Liquid Glass usam WebGL 2. O botão **Vidro** troca o fundo pelo modo **Opaco** e guarda a preferência neste dispositivo. A opção de transparência reduzida do sistema é respeitada na primeira abertura. Sem WebGL, as missões, o gerente, os eventos e as integrações continuam disponíveis.
+
+O instalador para Windows inclui o Deskcrew 0.1.37 com sua licença MIT. Para gerar o pacote, baixe o arquivo `deskcrew-x86_64-pc-windows-msvc.zip` da [versão correspondente](https://github.com/acus9345/deskcrew/releases) e indique o caminho em `DESKCREW_ZIP` ou deixe-o em Downloads. O empacotamento confere o SHA-256 do ZIP e do executável. Nenhuma configuração de outras IAs é necessária para incluir o Deskcrew.
 
 ## Histórico e conexão
 

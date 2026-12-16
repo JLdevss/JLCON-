@@ -15,4 +15,5 @@ await Promise.all([
   build({ bundle: true, platform: 'browser', target: 'chrome130', format: 'iife', entryPoints: { renderer: 'src/renderer/app.ts' }, outdir: 'dist', logLevel: 'warning' }),
 ]);
 for (const f of ['index.html', 'styles.css', 'jl-mark.png']) fs.copyFileSync(`src/renderer/${f}`, `dist/${f}`);
+fs.appendFileSync('dist/styles.css', '\n' + fs.readFileSync('src/renderer/glass.css', 'utf8'));
 console.log('build ok');

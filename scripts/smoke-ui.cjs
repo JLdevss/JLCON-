@@ -146,7 +146,7 @@ async function main() {
   d = await startDaemon({ home, web: { dir: dist }, allowSimulated: true });
   win = new BrowserWindow({ show: false, width: 1366, height: 850, useContentSize: true,
     webPreferences: { partition: 'jlcon-test-' + randomUUID(), sandbox: true, nodeIntegration: false,
-      contextIsolation: true, backgroundThrottling: false, webgl: false, offscreen:true } });
+      contextIsolation: true, backgroundThrottling: false, webgl: process.env.JLCON_GLASS_TEST === '1', offscreen:true } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.session.setPermissionRequestHandler((_wc, _type, callback) => callback(false));
   const origin = new URL(d.url).origin;
@@ -173,6 +173,30 @@ async function main() {
   check('Busca inicial concluída', detected && !/Rever integrações/i.test(report.integrations.status));
   check('Provedores no painel', ['codex-cli', 'claude-code', 'gemini-cli', 'grok-build', 'hermes'].every((id) => report.integrations.tools.includes(id)));
   check('Caminhos encontrados', report.integrations.paths > 0);
+  if(process.env.JLCON_GLASS_TEST==='1'){
+    const glass=await until(()=>evaluate(()=>document.documentElement.dataset.optics==='webgl' && !!document.querySelector('#hq canvas')),10000);
+    check('WebGL2 em duas superfícies independentes',glass);
+    const pixels = () => evaluate(() => {
+      const c=document.querySelector('#optics'),gl=c.getContext('webgl2');
+      if(!gl)return [];
+      const p=new Uint8Array(4*120*58);
+      gl.readPixels(15,c.height-64,120,58,gl.RGBA,gl.UNSIGNED_BYTE,p);
+      return [p.reduce((a,b)=>a+b,0),gl.getError()];
+    });
+    const before=await pixels();
+    await evaluate(()=>document.body.dispatchEvent(new PointerEvent('pointermove',{clientX:30,clientY:20,bubbles:true})));
+    await wait(330);
+    const after=await pixels();
+    check('Reflexos acompanham o ponteiro',before[0]!==after[0]&&after[1]===0);
+    await capture('sede');
+    await click('#glass-mode');
+    check('Modo opaco oculta o fundo',await evaluate(()=>getComputedStyle(document.querySelector('#optics')).display==='none'&&document.querySelector('#glass-mode').getAttribute('aria-pressed')==='false'));
+    await capture('opaco');
+    await click('#glass-mode');
+    await click('[data-tab="events"]');
+    await capture('eventos');
+    await click('[data-tab="building"]');
+  }
   await click('#auto-status');
   await capture('integracoes');
   await evaluate(() => document.querySelector('#i-found')?.scrollIntoView({ block: 'center' }));

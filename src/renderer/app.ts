@@ -1,3 +1,4 @@
+import { installGlass } from './glass.js';
 import { executorSelection, localRequest } from '../core/manager-input.js';
 import type { AgentProfile, DeskGrant, JlEvent, Mission, Task } from '../core/types.js';
 import type { AgentMetrics } from '../core/service.js';
@@ -53,6 +54,7 @@ async function act<T>(fn: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
+installGlass();
 // ───────── tabs ─────────
 document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
   b.addEventListener('click', () => {
@@ -206,7 +208,7 @@ async function renderManager() {
     const box = $('#chat');
     box.innerHTML = chat.length
       ? chat.map((m) => `<div class="msg ${m.from} ${/SIMULAD|SEM IA|sem IA/.test(m.text) ? 'sim' : ''}"><div class="who">${esc(m.author)} · ${new Date(m.ts).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</div>${esc(m.text)}</div>`).join('')
-      : '<p class="note">Nenhuma conversa ainda. Escreva a missão abaixo.</p>';
+      : '<p class="note empty-chat">Escreva sua primeira missão para começar.</p>';
     box.scrollTop = box.scrollHeight;
   }
   const props = (await rpc<typeof pendingProps>('proposals', { missionId: currentMission || undefined })).filter((p) => p.status === 'pending');
@@ -425,7 +427,7 @@ function markView(v: HqView) {
   const key = v.mode === 'overview' ? 'overview' : v.floor;
   document.querySelectorAll<HTMLButtonElement>('.floor-nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === key));
 }
-/** Tabs follow the building: "Prédio — todos os andares", T, 01, 02, …, D. Rebuilt only when the floors change. */
+/** Tabs follow the building: "Visão geral", T, 01, 02, …, D. Rebuilt only when the floors change. */
 function renderFloorNav() {
   const sig = JSON.stringify(plan.floors.map((f) => [f.key, f.short, f.name]));
   if (sig === navSig) return;
@@ -433,7 +435,7 @@ function renderFloorNav() {
   const work = plan.floors.filter((f) => f.kind === 'trabalho');
   const keyOf = (k: string) => (k === 'terreo' ? 'T' : k === 'direcao' ? 'D' : String(work.findIndex((f) => f.key === k) + 1));
   $('#floor-nav').innerHTML =
-    `<button data-view="overview" title="Tecla 0 ou Esc">Prédio — todos os andares</button>` +
+    `<button data-view="overview" title="Tecla 0 ou Esc">Visão geral</button>` +
     [...plan.floors]
       .reverse()
       .map((f) => {

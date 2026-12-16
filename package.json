@@ -1,6 +1,6 @@
 {
   "name": "jlcon",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "JL CON — microempresa de IA local",
   "main": "dist/main.cjs",
   "scripts": {
@@ -54,7 +54,9 @@
     "files": [
       "dist/**/*",
       "package.json",
-      "vendor/deskcrew/**/*"
+      "vendor/deskcrew/deskcrew.exe",
+      "vendor/deskcrew/LICENSE",
+      "vendor/deskcrew/SOBRE.txt"
     ],
     "asar": false,
     "win": {

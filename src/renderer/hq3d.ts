@@ -479,6 +479,7 @@ const MISSION_STATUS: Record<string, string> = { draft: 'rascunho', running: 'em
 type Tween = { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; start: number; dur: number };
 
 export class HQ {
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(38, 1, 0.1, 400);
@@ -512,7 +513,7 @@ export class HQ {
   }
 
   constructor(private host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -522,8 +523,8 @@ export class HQ {
     this.renderer.domElement.tabIndex = 0;
     this.renderer.domElement.setAttribute('aria-label', 'Sede 3D da JL CON. Um andar por projeto: teclas 1 a 9 escolhem o andar, T o térreo, D a Direção; 0 ou Esc volta à visão geral.');
 
-    this.scene.background = new THREE.Color('#0d1016');
-    this.scene.fog = new THREE.Fog('#0d1016', 70, 150);
+    this.renderer.setClearColor(0x061824, 0);
+    this.scene.fog = new THREE.Fog('#133e50', 70, 150);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
@@ -563,11 +564,12 @@ export class HQ {
   }
 
   private ground() {
-    const g = mesh(new THREE.CircleGeometry(90, 48), mat('#171b22'), 0, -0.32, 0);
+    const g = mesh(new THREE.CircleGeometry(24, 64), new THREE.ShadowMaterial({ opacity: .33, transparent: true }), 0, -0.32, 0, false);
+    g.receiveShadow = true;
     g.rotation.x = -Math.PI / 2;
     this.scene.add(g);
-    this.scene.add(box(W + 8, 0.06, D + 9, '#2a2f38', 0, -0.3, 1.5)); // plaza
-    for (let i = -3; i <= 3; i++) this.scene.add(box(0.06, 0.065, D + 9, '#333945', i * 4.4, -0.29, 1.5));
+    this.scene.add(box(W + 8, 0.06, D + 9, '#22425a', 0, -0.3, 1.5)); // plaza
+    for (let i = -3; i <= 3; i++) this.scene.add(box(0.06, 0.065, D + 9, '#3b6578', i * 4.4, -0.29, 1.5));
     const tree = (x: number, z: number, s: number) => {
       const t = new THREE.Group();
       t.add(cyl(0.12 * s, 0.16 * s, 1.2 * s, '#5a3e2b', 0, 0.6 * s, 0));
@@ -637,12 +639,12 @@ export class HQ {
     const slab = box(W, 0.3, D, tint, 0, -0.15, 0);
     slab.userData.floor = f.key;
     g.add(slab);
-    g.add(box(W + 0.12, 0.16, 0.16, '#a3e635', 0, -0.08, D / 2, { emissive: '#a3e635', ei: 0.25 }));
-    g.add(box(0.16, 0.16, D, '#a3e635', W / 2, -0.08, 0, { emissive: '#a3e635', ei: 0.25 }));
+    g.add(box(W + 0.12, 0.16, 0.16, '#55e6df', 0, -0.08, D / 2, { emissive: '#5be0e9', ei: 0.25 }));
+    g.add(box(0.16, 0.16, D, '#55e6df', W / 2, -0.08, 0, { emissive: '#5be0e9', ei: 0.25 }));
     // floor pattern: rugs per zone
     g.add(box(8.6, 0.02, 4.8, shade(tint, 0.82), 3, 0.01, -1.2), box(8.6, 0.02, 4.8, shade(tint, 0.88), 3, 0.01, 3.4));
     // walls with windows (back + left); front and right are cut away so we can look inside
-    const wall = '#e6e1d6';
+    const wall = '#c5dae3';
     const back = box(W, H - 0.3, 0.22, wall, 0, (H - 0.3) / 2, -D / 2);
     back.userData.floor = f.key;
     const left = box(0.22, H - 0.3, D, wall, -W / 2, (H - 0.3) / 2, 0);
@@ -895,8 +897,8 @@ export class HQ {
   private overviewPose() {
     const top = Math.max(3, this.levels) * H;
     const k = Math.pow(Math.max(1, top / (3 * H)), 0.85);
-    const t = new THREE.Vector3(1.5, top * 0.38, 1.5);
-    return { p: t.clone().add(new THREE.Vector3(18.5 * k, 8.2 * k, 25.5 * k)), t };
+    const t = new THREE.Vector3(1.5, top * 0.33, 1.5);
+    return { p: t.clone().add(new THREE.Vector3(20.5 * k, 10.1 * k, 30.5 * k)), t };
   }
   private floorPose(key: string) {
     const y = (this.storeys.get(key)?.def.level ?? 0) * H;
@@ -1027,9 +1029,14 @@ export class HQ {
     if (this.running) return;
     this.running = true;
     this.clock.getDelta();
+    let lastFrame = -Infinity;
     const loop = () => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
+      // No GPU submissions while another panel is open. Keep orbit controls responsive.
+      const time = performance.now();
+      if (!this.host.getClientRects().length || time - lastFrame < (this.reducedMotion.matches ? 49 : 31)) return;
+      lastFrame = time;
       this.frame();
     };
     loop();
@@ -1041,7 +1048,7 @@ export class HQ {
 
   private frame() {
     const dt = Math.min(0.05, this.clock.getDelta());
-    const t = this.clock.elapsedTime;
+    const t = this.reducedMotion.matches ? 0 : this.clock.elapsedTime;
     const now = performance.now();
     if (this.tween) {
       const k = Math.min(1, (now - this.tween.start) / this.tween.dur);

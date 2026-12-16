@@ -3,27 +3,28 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
-  <title>JL CON</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1"><title>JL CON</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <canvas id="optics" aria-hidden="true"></canvas>
   <header class="top">
     <div class="brand"><img class="logo" src="jl-mark.png" alt="JL" width="30" height="30"><span>CON</span></div>
-    <nav class="tabs">
-      <button data-tab="building" class="on">Prédio</button>
-      <button data-tab="integrations">Integrações</button>
-      <button data-tab="events">Trilha de eventos</button>
+    <nav class="tabs" aria-label="Navegação principal">
+      <button data-tab="building" class="on"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V7l11-4v18M14 9h7v12M2 21h20M7 9h2m-2 4h2m-2 4h2m8-4h1m-1 4h1"/></svg>Sede 3D</button>
+      <button data-tab="integrations"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v5m5-5v5M4 8h11v3a5.5 5.5 0 0 1-11 0zM9.5 17v1a3 3 0 0 0 3 3H17a3 3 0 0 0 3-3v-5"/></svg>Integrações</button>
+      <button data-tab="events"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Eventos</button>
     </nav>
-    <div class="mission-bar">
+    <div class="preferences"><button id="glass-mode" aria-label="Liquid Glass" aria-pressed="true"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2C9 7 5 10 5 14a7 7 0 0 0 14 0c0-4-4-7-7-12ZM8 14q0 3 3 4"/></svg><span>Vidro</span></button><button id="btn-accept-all" class="accept-all" aria-pressed="false" title="Aceitar automaticamente reatribuições, pedidos de janela e buscar CLIs nos discos locais">Aceitar tudo: desligado</button></div>
+  </header>
+    <div class="mission-bar"><label for="mission" class="mission-label"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5m-5 0L21 3m-4 0h4v4"/></svg>Missão</label>
       <select id="mission"></select>
       <span id="mission-status" class="pill"></span>
       <label class="limit">sessões em paralelo <input id="max-par" type="number" min="1" max="64" /></label>
-      <button id="btn-start" class="primary">Iniciar</button>
-      <button id="btn-pause">Pausar</button>
-      <button id="btn-cancel" class="danger">Cancelar</button>
-      <button id="btn-accept-all" class="accept-all" aria-pressed="false" title="Aceitar automaticamente reatribuições, pedidos de janela e buscar CLIs nos discos locais">Aceitar tudo: desligado</button>
+      <button id="btn-start" class="primary"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l13 8-13 8z"/></svg>Iniciar</button>
+      <button id="btn-pause"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14m8-14v14"/></svg>Pausar</button>
+      <button id="btn-cancel" class="danger"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12m0-12L6 18"/></svg>Cancelar</button>
     </div>
-  </header>
   <div id="accept-banner" class="accept-banner hidden" role="status"><b>ACEITAR TUDO LIGADO.</b> Reatribuições com as mesmas permissões e pedidos de controle das janelas que o próprio agente nomeou são aceitos automaticamente. Conectar por MCP exige confirmação. Continua proibido: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre ou um agente ampliar as próprias permissões. <button id="btn-accept-off" class="small">Desligar agora</button></div>
 
   <section id="grants"></section>
@@ -34,26 +35,26 @@
       <div class="office-wrap">
         <div class="office-legend">
           <nav class="floor-nav" id="floor-nav" aria-label="Andares da sede">
-            <button data-view="overview" class="on" title="Tecla 0 ou Esc">Prédio — todos os andares</button>
+            <button data-view="overview" class="on" title="Tecla 0 ou Esc">Visão geral</button>
           </nav>
-          <label class="floor-mode" title="Como o prédio se divide">andares <select id="floor-mode"><option value="projeto">um por projeto</option><option value="ia">um por IA</option></select></label>
-          <label class="follow" title="Tecla F"><input type="checkbox" id="follow"> acompanhar quem pegou cada tarefa</label>
+          <label class="floor-mode" title="Como o prédio se divide">Andares <select id="floor-mode"><option value="projeto">um por projeto</option><option value="ia">um por IA</option></select></label>
+          <label class="follow" title="Tecla F"><input type="checkbox" id="follow"> Seguir agente</label>
         </div>
         <div id="hq" class="hq">
           <div class="hq-legend"><span><i class="lg-wait"></i>aguardando</span><span><i class="lg-work"></i>trabalhando</span><span><i class="lg-review"></i>revisando</span><span><i class="lg-stuck"></i>bloqueado</span><span><i class="lg-done"></i>concluído</span><span><i class="lg-idle"></i>livre</span></div>
-          <div class="hq-hint">arrastar: girar · botão direito ou Shift: mover · roda/pinça: zoom · 1–9 andares · T térreo · D direção · 0/Esc prédio todo · ←/→ próximo agente</div>
+          <div class="hq-hint">Arraste para girar · Role para aproximar · Esc para voltar</div>
           <div id="hq-status" class="hq-status" role="status" aria-live="polite"></div>
           <div id="hq-sim" class="hq-sim"></div>
         </div>
       </div>
       <aside class="side">
-       <div class="side-tabs"><button data-side="manager" class="on">Gerente</button><button data-side="agent">Agente</button><button data-side="tasks">Quem faz o quê</button><button data-side="tables">Métricas</button></div>
+       <div class="side-tabs" role="group" aria-label="Equipe da missão"><button data-side="manager" class="on"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v13H9l-5 4zM8 9h8m-8 4h5"/></svg>Gerente</button><button data-side="agent"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 7a4 4 0 1 0-8 0 4 4 0 1 0 8 0M4 21v-2a8 6 0 0 1 16 0v2"/></svg>Agente</button><button data-side="tasks"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l2 2 3-4m3 2h10M3 16l2 2 3-4m3 2h10"/></svg>Tarefas</button><button data-side="tables"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h17M6 16v-5m6 5V4m6 12V8"/></svg>Métricas</button></div>
        <div class="side-pane" id="side-agent"><p class="note">Clique num personagem na sede para ver a tarefa atual, o histórico, as entregas e a personalização.</p></div>
        <div class="side-pane on" id="side-manager">
       <section class="manager">
         <div class="manager-head">
           <div class="gg">GG</div>
-          <div><b>Gerente Geral</b><div class="note">Descreva a missão. Ele divide em tarefas, define dependências, escolhe quem faz cada uma e te devolve um relatório.</div></div>
+          <div><b>Gerente Geral</b><div class="note">Planeja a missão e coordena sua equipe.</div></div>
           <button id="btn-new-agent" class="small">+ Subagente</button>
         </div>
         <button id="auto-status" class="auto-status">Buscando IAs neste computador…</button>
@@ -61,7 +62,7 @@
         <div id="delivery-summary" aria-live="polite"></div>
         <div id="proposals"></div>
         <form id="ask">
-          <textarea id="ask-text" rows="2" placeholder="Ex.: Quero um formulário de contato local com validação, testes, revisão e documentação. Nada pode ir para a rede."></textarea>
+          <textarea id="ask-text" aria-label="Mensagem ao gerente" rows="3" placeholder="O que sua equipe deve fazer?"></textarea>
           <div class="ask-opts">
             <label>Executar com
               <select id="ask-executor">
@@ -75,7 +76,7 @@
                 <option value="api-gemini">Google Gemini API</option><option value="api-deepseek">DeepSeek API</option><option value="api-xai">xAI API</option>
                 </optgroup>
               </select></label>
-            <div class="note" id="executor-note"></div><button class="primary" id="ask-send">Enviar ao gerente</button>
+            <div class="note" id="executor-note"></div><button class="primary" id="ask-send">Enviar  <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 20 4l-7 16-2-7zM11 13l9-9"/></svg></button>
           </div>
         </form>
       </section>
@@ -86,7 +87,7 @@
      </div>
     </section>
     <section id="tab-integrations" class="tab"><div id="integrations"></div></section>
-    <section id="tab-events" class="tab"><div id="events"></div></section>
+    <section id="tab-events" class="tab"><h1 class="events-title">Trilha de eventos</h1><div id="events"></div></section>
   </main>
 
   <dialog id="diff"><div id="diff-body"></div><form method="dialog"><button>Fechar</button></form></dialog>
