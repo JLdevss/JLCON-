@@ -67,6 +67,25 @@ export const DESK_VERBS = new Set([
   'set', 'type', 'key', 'select', 'pick-file', 'scroll', 'wait', 'down', 'up', 'drag', 'draw', 'do', 'launch', 'focus', 'close', 'place',
   'cdp', 'apps', 'screens', 'notifications', 'clip', 'processes', 'kill', 'run', 'fetch', 'notify', 'settings', 'reg', 'file', 'log', 'status',
 ]);
+/** Commands that act on the system itself (programs, files, registry, network, settings), not on what is on the
+ *  screen. They need the owner's "acesso total ao PC" for the mission; a desktop-only approval does not cover them. */
+export const DESK_SYSTEM_VERBS = new Set(['run', 'kill', 'fetch', 'settings', 'reg', 'file']);
+/** Commands that only look (or wait): they don't count as having done something on the screen. */
+const DESK_LOOK_VERBS = new Set(['windows', 'see', 'get', 'table', 'shot', 'is', 'apps', 'screens', 'notifications', 'processes', 'log', 'status', 'wait']);
+
+/** Did this command change something on the desktop (and not only read it)? `clip` without a value only reads. */
+export function isDeskAction(verb: string, args: string[]): boolean {
+  if (verb === 'clip') return args.length > 0;
+  return DESK_VERBS.has(verb) && !DESK_LOOK_VERBS.has(verb);
+}
+
+/** What a reply may show in the activity log. Screen text, the clipboard, files and command output can hold
+ *  anything (passwords included), so those replies are logged only by size; the agent still gets the full reply. */
+export function deskReplyForLog(verb: string, reply: string): string {
+  const opaque = DESK_LOOK_VERBS.has(verb) || DESK_SYSTEM_VERBS.has(verb) || ['do', 'type', 'set', 'clip', 'cdp', 'pick-file'].includes(verb);
+  return opaque && verb !== 'wait' ? `[resposta com ${reply.length} caracteres]` : reply.slice(0, 300);
+}
+
 /** Flags that would change who acts (another agent's cursor/identity) or join someone else's recording. */
 const IDENTITY_FLAGS = /^--?(agent|session)(=|$)/i;
 

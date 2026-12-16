@@ -10,10 +10,17 @@ import { ALL_AGENT_TOOLS, AUTONOMY_TOOLS } from './types.js';
 
 /** Error prefix of a task that waits for the owner to approve full PC access for its mission. */
 export const WAIT_FULL = 'aguardando autorização: acesso total ao PC';
+/** A dependency failed: the task waits for a decision (e.g. the manager's reassignment proposal). */
+const WAIT_DEP = 'aguardando decisão: uma dependência falhou ou foi cancelada';
+/** A desktop task can't work without "Autonomia total" and the mission's full-access approval. Waits, spends no quota. */
+const WAIT_DESKTOP_OFF = 'aguardando decisão: ligue a Autonomia total para o agente mexer no seu computador';
+const WAIT_DESKTOP_NO = 'aguardando decisão: o acesso ao PC desta missão foi recusado ou revogado';
+/** Providers whose CLI actually changes behaviour with full access (the others are text-only). */
+const FULL_ACCESS_PROVIDERS = new Set<string>(['codex-cli', 'claude-code', 'gemini-cli']);
 import type { Adapter } from '../adapters/types.js';
 import { addWorktree, applyBranch, branchDiff, commitWorktree, createDisposableRepo, headOf, mergeInto, predictConflicts } from '../git/workspace.js';
 import { lastRuntimeError } from '../adapters/detect.js';
-import { checkDeskCommand } from '../adapters/deskcrew.js';
+import { checkDeskCommand, DESK_SYSTEM_VERBS, deskReplyForLog, isDeskAction } from '../adapters/deskcrew.js';
 import { APIS } from './providers.js';
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -50,8 +57,8 @@ export const SECRET_FOR: Partial<Record<ProviderId, string[]>> = {
 };
 
 export function deliveryIssue(t: Task, result: TaskResult, deskActions = 0): string | undefined {
-  // A desktop task delivers actions on the screen, not files: it must have done at least one.
-  if (t.role === 'desktop') return deskActions > 0 ? undefined : 'O agente encerrou sem usar o Deskcrew. Nada foi feito na tela.';
+  // A desktop task delivers actions on the screen, not files: at least one must have worked (looking doesn't count).
+  if (t.role === 'desktop') return deskActions > 0 ? undefined : 'O agente encerrou sem fazer nada na tela pelo Deskcrew (só olhou, ou as ações falharam).';
   if (t.role === 'testes' && t.dependsOn.length && result.tests && !result.tests.passed)
     return result.tests.count === 0 ? 'A verificação conjunta não encontrou testes.' : 'A verificação conjunta falhou. Confira o resultado dos testes.';
   const expectsFiles = t.role === 'implementacao' || (t.role === 'testes' && !t.dependsOn.length) ||
@@ -125,6 +132,10 @@ export class Service {
   private running = new Map<string, { abort: AbortController; reason?: 'paused' | 'cancelled' }>();
   private timer?: NodeJS.Timeout;
   private ticking = false;
+  /** Successful desktop actions per session (not only looks): what a desktop task delivers. */
+  private deskActs = new Map<string, number>();
+  /** Tasks whose failure the manager is answering by itself right now: their mission must not settle meanwhile. */
+  readonly settleHold = new Set<string>();
 
   constructor(store: Store, cfg: ServiceConfig) {
     this.store = store;
@@ -272,16 +283,41 @@ export class Service {
         g.decidedAt = now();
         this.store.emit({ kind: 'permission', action: 'desk_revoked', missionId: g.missionId, agentId: g.agentId, measured: true, data: { grantId: g.id, scope: g.scope, by: p.name, reason: 'Autonomia total desligada' } });
       }
-      for (const s of this.state.sessions.filter((x) => x.fullAccess && x.status !== 'ended')) {
-        const r = this.running.get(s.taskId);
-        if (r) ((r.reason = 'paused'), r.abort.abort());
-      }
-      for (const t of this.state.tasks.filter((x) => x.status === 'blocked' && x.error?.startsWith(WAIT_FULL))) t.error = undefined;
+      // "Parar tudo": missions working (or waiting) with full access or on the desktop are paused, not left half-running.
+      // Their tasks don't restart in the sandbox by themselves; the owner resumes them with "Iniciar".
+      const live = new Set(this.state.sessions.filter((x) => x.status !== 'ended' && (x.fullAccess || this.state.tasks.some((t) => t.id === x.taskId && t.role === 'desktop'))).map((x) => x.missionId));
+      for (const t of this.state.tasks) if (t.status === 'blocked' && t.error?.startsWith(WAIT_FULL)) live.add(t.missionId);
+      for (const id of live) this.haltMission(id, p.name, 'Autonomia total desligada');
     }
     this.store.save();
     this.store.emit({ kind: 'permission', action: enabled ? 'autonomy_on' : 'autonomy_off', measured: true, data: { by: p.name } });
     void this.tick();
     return this.state.settings;
+  }
+
+  /** Pause a mission without a permission check (internal safety stops). Same effect as pauseMission. */
+  private haltMission(missionId: string, by: string, reason: string) {
+    const m = this.mission(missionId);
+    if (m.status !== 'running') return;
+    m.status = 'paused';
+    m.updatedAt = now();
+    for (const t of this.state.tasks.filter((x) => x.missionId === missionId)) {
+      if (t.status === 'queued' || t.status === 'blocked') {
+        t.status = 'paused';
+        if (t.error?.startsWith(WAIT_FULL) || t.error === WAIT_DESKTOP_OFF || t.error === WAIT_DESKTOP_NO) t.error = undefined;
+      }
+      const r = this.running.get(t.id);
+      if (r) ((r.reason = 'paused'), r.abort.abort());
+    }
+    this.store.save();
+    this.store.emit({ kind: 'mission', action: 'paused', missionId, measured: true, data: { by, reason } });
+  }
+
+  /** A revocation counts only if it happened after "Autonomia total" was last turned on (turning it off revokes everything). */
+  private revokedNow(g: DeskGrant | undefined): boolean {
+    if (!g || (g.status !== 'revoked' && g.status !== 'denied')) return false;
+    const since = this.state.settings.autonomy?.since;
+    return !since || !g.decidedAt || g.decidedAt >= since;
   }
 
   private widenForAutonomy(a: AgentProfile) {
@@ -292,11 +328,12 @@ export class Service {
   /** Full access for this task's run: 'full' (approved), 'sandbox' (not applicable or refused) or 'wait' (asked the owner). */
   private fullGate(m: Mission, t: Task): 'full' | 'sandbox' | 'wait' {
     const agent = this.agent(t.agentId);
-    if (!this.autonomy() || !agent.tools.includes('pc.full')) return 'sandbox';
+    if (!this.autonomy() || !agent.tools.includes('pc.full') || !FULL_ACCESS_PROVIDERS.has(agent.provider)) return 'sandbox';
     const g = this.state.grants.filter((x) => x.scope === 'pc' && x.missionId === m.id && x.agentId === agent.id).at(-1);
     if (g?.status === 'granted') return 'full';
-    if (g?.status === 'denied') return 'sandbox';
     if (g?.status === 'pending') return 'wait';
+    // Refused or revoked by the owner: the answer stands for this mission ("Aceitar tudo" doesn't overrule it).
+    if (this.revokedNow(g)) return 'sandbox';
     const fresh: DeskGrant = { id: newId('dg'), missionId: m.id, agentId: agent.id, windows: [], scope: 'pc', status: 'pending', reason: `Acesso total ao PC para "${t.title}"`, requestedBy: 'gerente', createdAt: now() };
     this.state.grants.push(fresh);
     this.store.emit({ kind: 'permission', action: 'full_requested', missionId: m.id, agentId: agent.id, taskId: t.id, measured: true, data: { grantId: fresh.id, scope: 'pc' } });
@@ -398,8 +435,9 @@ export class Service {
       if (patch[k] === undefined) continue;
       if (k === 'tools') {
         a.tools = this.validTools(patch.tools as string[]);
-        // Edited while "Autonomia total" is on: turning it off returns to this choice minus the full-access tools.
-        if (this.autonomy()) a.toolsBeforeAutonomy = a.tools.filter((x) => x !== 'pc.full' && x !== 'desk.full');
+        // Edited while "Autonomia total" is on: the form shows the widened list, so only what the owner unticked
+        // leaves the saved one. Turning it off then returns the agent's own tools, never the widened ones.
+        if (this.autonomy() && a.toolsBeforeAutonomy) a.toolsBeforeAutonomy = a.toolsBeforeAutonomy.filter((x) => a.tools.includes(x));
       }
       else if (k === 'color' && !/^#[0-9a-f]{6}$/i.test(String(patch.color))) throw new BadRequest('color must be #rrggbb');
       else if (k === 'look') a.look = sanitizeLook(patch.look);
@@ -622,15 +660,25 @@ export class Service {
             // Not cancelled: it waits for a decision (e.g. the manager's reassignment proposal).
             if (t.status !== 'blocked' || !t.error) {
               t.status = 'blocked';
-              t.error = 'aguardando decisão: uma dependência falhou ou foi cancelada';
+              t.error = WAIT_DEP;
               this.store.emit({ kind: 'queue', action: 'blocked_by_failure', missionId: m.id, taskId: t.id, agentId: t.agentId, measured: true, data: {} });
             }
             continue;
           }
-          if (t.error?.startsWith('aguardando decisão')) t.error = undefined;
+          if (t.error === WAIT_DEP) t.error = undefined;
           const ready = deps.every((d) => d.status === 'done');
           // Ready, but full PC access for this mission still needs the owner's yes ("Aceitar tudo" answers by itself).
           const gate = ready ? this.fullGate(m, t) : 'sandbox';
+          if (ready && gate === 'sandbox' && t.role === 'desktop') {
+            // Without full access a desktop task can't do anything: it waits for the owner instead of burning a run.
+            const why = this.autonomy() ? WAIT_DESKTOP_NO : WAIT_DESKTOP_OFF;
+            if (t.status !== 'blocked' || t.error !== why) {
+              t.status = 'blocked';
+              t.error = why;
+              this.store.emit({ kind: 'queue', action: 'waiting_owner', missionId: m.id, taskId: t.id, agentId: t.agentId, measured: true, data: { reason: why } });
+            }
+            continue;
+          }
           const next = ready && gate !== 'wait' ? 'queued' : 'blocked';
           const waitError = gate === 'wait' ? WAIT_FULL : undefined;
           if (t.status !== next || (next === 'blocked' && (t.error ?? undefined) !== waitError)) {
@@ -654,7 +702,7 @@ export class Service {
         // Settled = nothing can move without a human decision.
         const terminal = (t: Task) => ['done', 'failed', 'cancelled'].includes(t.status);
         const stuck = (t: Task) => t.status === 'blocked' && !!t.error?.startsWith('aguardando decisão');
-        if (all.length && all.every((t) => terminal(t) || stuck(t))) {
+        if (all.length && !all.some((t) => this.settleHold.has(t.id)) && all.every((t) => terminal(t) || stuck(t))) {
           m.status = all.every((t) => t.status === 'done') ? 'done' : 'failed';
           m.updatedAt = now();
           this.store.emit({ kind: 'mission', action: m.status, missionId: m.id, measured: true, data: {} });
@@ -768,7 +816,7 @@ export class Service {
         base: baseCommit,
       };
       t.result = result;
-      const deskDone = this.store.events({ taskId: t.id, limit: 5000 }).filter((e) => e.sessionId === s.id && e.kind === 'desk' && e.data?.ok === true).length;
+      const deskDone = this.deskActs.get(s.id) ?? 0;
       const issue = deliveryIssue(t, result, deskDone);
       if (reason === 'paused') t.status = 'paused';
       else if (reason === 'cancelled') t.status = 'cancelled';
@@ -793,6 +841,7 @@ export class Service {
       s.status = 'ended';
       s.endedAt = now();
       this.running.delete(t.id);
+      this.deskActs.delete(s.id);
       ctl.signal.removeEventListener('abort', revokeSession);
       revokeSession();
       this.store.emit({ ...base, kind: 'session', action: 'ended', measured: true, data: { status: t.status } });
@@ -930,6 +979,12 @@ export class Service {
     g.decidedAt = now();
     this.store.save();
     this.store.emit({ kind: 'permission', action: `${g.scope === 'pc' ? 'full' : 'desk'}_${decision}`, missionId: g.missionId, agentId: g.agentId, measured: true, data: { grantId, scope: g.scope ?? 'windows', windows: g.windows, by: p.name } });
+    // Taking back full access stops what runs with it now: the mission is paused (the owner resumes it with "Iniciar",
+    // and then it runs in the sandbox). Taking back the desktop makes every further desktop command fail.
+    if (g.scope === 'pc' && decision !== 'granted') {
+      const live = this.state.sessions.some((s) => s.status !== 'ended' && s.missionId === g.missionId && s.agentId === g.agentId && (s.fullAccess || this.task(s.taskId).role === 'desktop'));
+      if (live) this.haltMission(g.missionId, p.name, 'acesso total revogado');
+    }
     // A task waiting for this answer starts now (with or without the sandbox).
     if (g.scope === 'pc') void this.tick();
     return g;
@@ -958,6 +1013,7 @@ export class Service {
     if (typeof input.target !== 'string' || !input.target.trim()) throw new BadRequest('a named click target is required');
     if (!this.cfg.desk) throw new BadRequest('desktop control not available on this machine');
     const r = await this.cfg.desk.click(agent.name, win, input.target);
+    if (r.ok && p.sessionId) this.deskActs.set(p.sessionId, (this.deskActs.get(p.sessionId) ?? 0) + 1);
     this.store.emit({ ...base, kind: 'desk', action: r.ok ? 'click' : 'click_failed', measured: true, data: { ok: r.ok, window: input.window, handle: r.handle, target: input.target, reply: r.reply, startedAt: r.startedAt, endedAt: r.endedAt, cursor: agent.name, color: agent.color } });
     return r;
   }
@@ -977,19 +1033,26 @@ export class Service {
     if (window !== undefined && (typeof window !== 'string' || !window.trim() || window.length > 300)) refuse('janela inválida', BadRequest);
     this.assertLivePrincipal(p);
     const m = this.mission(p.missionId!);
-    // One approval per mission: approved full PC access also covers the desktop.
-    const pcOk = this.state.grants.some((g) => g.scope === 'pc' && g.missionId === m.id && g.agentId === agent.id && g.status === 'granted');
-    let grant = pcOk ? this.state.grants.filter((g) => g.scope === 'pc' && g.missionId === m.id && g.agentId === agent.id && g.status === 'granted').at(-1) : this.state.grants.filter((g) => g.scope === 'desktop' && g.missionId === m.id && g.agentId === agent.id).at(-1);
-    if (!grant || grant.status === 'revoked' || grant.status === 'denied') {
-      if (grant?.status === 'denied') refuse('o dono recusou o controle do desktop nesta missão');
-      grant = this.requestWholeDesktop(p, m, agent, 'Controlar o desktop nesta missão');
-    }
+    // One approval per mission: approved full PC access also covers the desktop. The owner's "no" (refused or
+    // revoked, on either approval) stands for the rest of the mission and is never re-asked or auto-granted.
+    const last = (scope: 'pc' | 'desktop') => this.state.grants.filter((g) => g.scope === scope && g.missionId === m.id && g.agentId === agent.id).at(-1);
+    const pc = last('pc');
+    if (this.revokedNow(pc)) refuse('o dono recusou ou revogou o acesso total ao PC nesta missão');
+    const pcOk = pc?.status === 'granted';
+    // Programs, files, registry, network and settings are the PC itself, not the screen: only full access covers them.
+    if (DESK_SYSTEM_VERBS.has(verb) && !pcOk) refuse(`"${verb}" mexe no sistema, não só na tela: precisa do acesso total ao PC aprovado nesta missão`);
+    let grant = pcOk ? pc : last('desktop');
+    if (this.revokedNow(grant)) refuse('o dono recusou ou revogou o controle do desktop nesta missão');
+    if (!grant || grant.status === 'revoked' || grant.status === 'denied') grant = this.requestWholeDesktop(p, m, agent, 'Controlar o desktop nesta missão');
     if (grant.status !== 'granted') refuse('autorização do desktop pendente: o dono precisa aprovar na JL CON (ou ligar Aceitar tudo). Tente de novo em alguns segundos.');
     if (!this.cfg.desk?.run) refuse('controle do desktop indisponível neste computador', BadRequest);
     const r = await this.cfg.desk!.run!(agent.name, verb, args, window);
-    // Typed text and clipboard values are not logged, only their length (same rule as Deskcrew's own log).
+    const action = isDeskAction(verb, args);
+    if (r.ok && action && p.sessionId) this.deskActs.set(p.sessionId, (this.deskActs.get(p.sessionId) ?? 0) + 1);
+    // Typed text and clipboard values are not logged, only their length (same rule as Deskcrew's own log). Replies that
+    // can carry screen text, the clipboard or command output are logged by size only.
     const shown = ['type', 'set', 'clip', 'do'].includes(verb) ? args.map((a) => `[${a.length} caracteres]`) : args.map((a) => a.slice(0, 200));
-    this.store.emit({ ...base, kind: 'desk', action: r.ok ? verb : `${verb}_failed`, measured: true, data: { ok: r.ok, command: verb, args: shown, window, reply: r.reply.slice(0, 600), startedAt: r.startedAt, endedAt: r.endedAt, cursor: agent.name, color: agent.color } });
+    this.store.emit({ ...base, kind: 'desk', action: r.ok ? verb : `${verb}_failed`, measured: true, data: { ok: r.ok, action, command: verb, args: shown, window, reply: deskReplyForLog(verb, r.reply), startedAt: r.startedAt, endedAt: r.endedAt, cursor: agent.name, color: agent.color } });
     return r;
   }
 

@@ -167,7 +167,57 @@ describe('Autonomia total — approval per mission', () => {
     s.setAutonomy(owner, false);
     await waitFor(() => s.task(t.id).status === 'paused');
     expect(s.state.grants.find((g) => g.missionId === m.id)!.status).toBe('revoked');
+    // the mission is paused too (not left "running" with nothing moving)
+    expect(s.mission(m.id).status).toBe('paused');
     release();
+  });
+
+  it('"Parar tudo" while a task waits for approval pauses its mission: nothing starts in the sandbox', async () => {
+    const s = setup();
+    s.setAutonomy(owner, true);
+    const { m, t } = await oneTaskMission(s);
+    s.startMission(owner, m.id);
+    await waitFor(() => s.task(t.id).error === WAIT_FULL);
+    s.setAutonomy(owner, false);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(s.mission(m.id).status).toBe('paused');
+    expect(s.task(t.id).status).toBe('paused');
+    expect(seen).toHaveLength(0);
+  });
+
+  it('revoking full access stops the running session, pauses the mission, and is not re-granted by "Aceitar tudo"', async () => {
+    const s = setup({ id: 'codex-cli', simulated: false, run: async (ctx) => {
+      seen.push({ fullAccess: ctx.fullAccess, prompt: '' });
+      if (seen.length === 1) await new Promise((r) => ctx.signal.addEventListener('abort', r));
+      else fs.writeFileSync(path.join(ctx.workdir, 'feito.txt'), 'ok\n');
+      return { exitCode: seen.length === 1 ? null : 0, summary: 'ok' };
+    } });
+    s.setAutonomy(owner, true);
+    s.setAutoApprove(owner, true);
+    const { m, t } = await oneTaskMission(s);
+    s.startMission(owner, m.id);
+    await waitFor(() => seen.length === 1 && s.task(t.id).status === 'running');
+    expect(seen[0].fullAccess).toBe(true);
+    const g = s.state.grants.find((x) => x.scope === 'pc' && x.missionId === m.id)!;
+    s.decideDesk(owner, g.id, 'revoked');
+    await waitFor(() => s.task(t.id).status === 'paused');
+    expect(s.mission(m.id).status).toBe('paused');
+    s.startMission(owner, m.id);
+    await waitFor(() => s.mission(m.id).status === 'done');
+    expect(seen[1].fullAccess).toBe(false);
+    expect(s.state.grants.filter((x) => x.scope === 'pc' && x.missionId === m.id)).toHaveLength(1);
+  });
+
+  it('saving an agent while autonomy is on keeps its own tools for when it is turned off', async () => {
+    const s = setup();
+    const rui = s.createAgent(owner, { name: 'Rui', role: 'Revisão', provider: 'codex-cli', tools: ['fs.write', 'jlcon.read'] });
+    s.setAutonomy(owner, true);
+    // the form sends every ticked box (the widened list), with only the name changed…
+    s.updateAgent(owner, rui.id, { name: 'Rui B', tools: [...rui.tools] });
+    // …and unticking one removes it from the saved list too
+    s.updateAgent(owner, rui.id, { tools: rui.tools.filter((x) => x !== 'jlcon.read') });
+    s.setAutonomy(owner, false);
+    expect(s.agent(rui.id).tools).toEqual(['fs.write']);
   });
 });
 
@@ -194,22 +244,62 @@ describe('Autonomia total — the whole desktop through Deskcrew', () => {
   });
 
   it('without "Aceitar tudo" the first command asks the owner and is refused until approved', async () => {
-    let refusal = '';
+    const refusals: string[] = [];
     const s = setup(
       fakeAi(async (_ctx, p) => {
-        await s.deskAct(p, { command: 'windows', args: [] }).catch((e) => (refusal = String(e.message)));
+        await s.deskAct(p, { command: 'windows', args: [] }).catch((e) => refusals.push(String(e.message)));
       }),
     );
     s.setAutonomy(owner, true);
-    const { a, m, t } = await oneTaskMission(s);
-    // approve the PC gate for this test but not the desktop: a separate desktop request must appear
+    const { a, m } = await oneTaskMission(s);
+    // the owner unticked "acesso total" for this agent: it runs in the sandbox, the desktop needs its own approval
+    s.updateAgent(owner, a.id, { tools: a.tools.filter((x) => x !== 'pc.full') });
     s.startMission(owner, m.id);
-    await waitFor(() => s.task(t.id).error === WAIT_FULL);
-    s.decideDesk(owner, s.state.grants.find((g) => g.scope === 'pc')!.id, 'denied');
     await waitFor(() => s.mission(m.id).status !== 'running');
-    expect(refusal).toMatch(/pendente/);
+    expect(refusals[0]).toMatch(/pendente/);
     expect(s.state.grants.find((g) => g.scope === 'desktop' && g.agentId === a.id)!.status).toBe('pending');
     expect(deskCalls).toHaveLength(0);
+  });
+
+  it('a refused full access is final for the mission: no desktop request, no system commands', async () => {
+    const refusals: string[] = [];
+    const s = setup(
+      fakeAi(async (_ctx, p) => {
+        await s.deskAct(p, { command: 'launch', args: ['notepad'] }).catch((e) => refusals.push(String(e.message)));
+      }),
+    );
+    s.setAutonomy(owner, true);
+    const { m, t } = await oneTaskMission(s);
+    s.startMission(owner, m.id);
+    await waitFor(() => s.task(t.id).error === WAIT_FULL);
+    s.setAutoApprove(owner, true);
+    s.decideDesk(owner, s.state.grants.find((g) => g.scope === 'pc')!.id, 'denied');
+    await waitFor(() => s.mission(m.id).status !== 'running');
+    expect(refusals[0]).toMatch(/recusou ou revogou/);
+    expect(s.state.grants.filter((g) => g.scope === 'desktop')).toHaveLength(0);
+    expect(deskCalls).toHaveLength(0);
+  });
+
+  it('system commands (run, file, reg…) need full PC access; a desktop-only approval does not cover them', async () => {
+    const refusals: string[] = [];
+    const s = setup(
+      fakeAi(async (_ctx, p) => {
+        await s.deskAct(p, { command: 'launch', args: ['notepad'] });
+        await s.deskAct(p, { command: 'run', args: ['powershell -c whoami'] }).catch((e) => refusals.push(String(e.message)));
+        await s.deskAct(p, { command: 'clip', args: [] });
+      }),
+    );
+    s.setAutonomy(owner, true);
+    s.setAutoApprove(owner, true);
+    const { a, m } = await oneTaskMission(s);
+    s.updateAgent(owner, a.id, { tools: a.tools.filter((x) => x !== 'pc.full') });
+    s.startMission(owner, m.id);
+    await waitFor(() => s.mission(m.id).status === 'done');
+    expect(refusals[0]).toMatch(/acesso total ao PC/);
+    expect(deskCalls.map((c) => c.verb)).toEqual(['launch', 'clip']);
+    // what the clipboard held never reaches the activity log
+    const clip = s.store.events({ missionId: m.id, limit: 500 }).find((e) => e.kind === 'desk' && e.action === 'clip')!;
+    expect(clip.data.reply).toMatch(/^\[resposta com \d+ caracteres\]$/);
   });
 
   it('checkDeskCommand only accepts real Deskcrew verbs and string arguments', () => {
@@ -225,8 +315,18 @@ describe('Gerente — pedidos de desktop', () => {
     expect(desktopRequest(YOUTUBE)).toBe(true);
     expect(desktopRequest('abra o bloco de notas e digite oi')).toBe(true);
     expect(desktopRequest('controle o meu pc e feche o spotify')).toBe(true);
+    expect(desktopRequest('quero que você abra o youtube no chrome')).toBe(true);
     expect(desktopRequest('crie um app desktop em electron que abra o navegador')).toBe(false);
     expect(desktopRequest('Quero um formulário de contato local com validação e testes')).toBe(false);
+    // ordinary coding requests that mention windows, browsers or "my computer" stay coding requests
+    for (const coding of [
+      'Corrija o bug: o botão Fechar não fecha a janela de configurações',
+      'Adicione um botão que fecha a janela do modal',
+      'Ajuste o layout para abrir no Chrome e no Edge sem quebrar',
+      'Melhore a performance do app no meu computador',
+      'Adicione testes que garantem que o app abre no Firefox',
+      'integre o deskcrew no instalador',
+    ]) expect(desktopRequest(coding), coding).toBe(false);
   });
 
   it('autonomy off: explains what to turn on and creates nothing (no quota spent)', async () => {
@@ -257,10 +357,26 @@ describe('Gerente — pedidos de desktop', () => {
     expect(seen[0].prompt).toMatch(/desktop_act/);
   });
 
+  it('a desktop task that only looked at the screen is not done', async () => {
+    const s = setup(
+      fakeAi(async (_ctx, p) => {
+        await s.deskAct(p, { command: 'windows', args: [] });
+        await s.deskAct(p, { command: 'see', args: [] });
+      }),
+    );
+    s.setAutonomy(owner, true);
+    s.setAutoApprove(owner, true);
+    const { mission, tasks } = await mgr!.handle(owner, { text: 'abra o bloco de notas', executor: 'codex-cli' });
+    await waitFor(() => s.state.sessions.length >= 1 && s.state.sessions.every((x) => x.status === 'ended') && s.task(tasks[0].id).status !== 'running');
+    const first = s.store.events({ missionId: mission.id, limit: 500 }).find((e) => e.kind === 'result')!;
+    expect(first.action).toBe('failed');
+    expect(String(first.data.error)).toMatch(/sem fazer nada na tela/);
+  });
+
   it('a desktop task that never used Deskcrew is not marked as done', () => {
     const t = { role: 'desktop' } as Task;
     const r = { files: [] } as unknown as TaskResult;
-    expect(deliveryIssue(t, r, 0)).toMatch(/sem usar o Deskcrew/);
+    expect(deliveryIssue(t, r, 0)).toMatch(/sem fazer nada na tela/);
     expect(deliveryIssue(t, r, 2)).toBeUndefined();
   });
 });
@@ -288,6 +404,8 @@ describe('Gerente autônomo', () => {
     const said = s.state.chat.filter((c) => c.missionId === m.id).map((c) => c.text).join('\n');
     expect(said).toMatch(/Contratei .* e passei a tarefa/);
     expect(said).not.toMatch(/Decisão sua|Aceitar\?/);
+    // no false "failed" in between (that is what made the manager post a failure report before the success)
+    expect(s.store.events({ missionId: m.id, limit: 500 }).filter((e) => e.kind === 'mission' && e.action === 'failed')).toHaveLength(0);
   });
 });
 

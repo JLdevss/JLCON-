@@ -36,11 +36,15 @@ export const ROLES: Record<RoleKey, { label: string; match: RegExp; tools: Agent
  * not code. Becomes ONE desktop task (no tests, no files). Asking for an app to be *built* is not a desktop request.
  */
 export function desktopRequest(text: string): boolean {
-  const m = norm(text);
-  if (/\bdesk ?crew\b|\bdescrew\b/.test(m)) return true;
-  if (/^\s*(crie|criar|desenvolva|programe|implemente|construa|faca|fazer|escreva)\b[^.]*\b(app|aplicativo|site|sistema|programa|script|extensao|bot)\b/.test(m)) return false;
-  if (/\b(no|meu|na minha|nesse|neste) (desktop|computador|pc)\b|\bcontrol\w* (do|o|meu) (pc|computador|desktop)\b/.test(m)) return true;
-  return /\b(abr[aei]r?|abre|clic[aq]\w*|digit\w*|fech[ae]\w*|tocar?|toque|coloque)\b[^.]*\b(brave|chrome|edge|firefox|navegador|youtube|spotify|discord|whatsapp|bloco de notas|notepad|calculadora|explorador|janela)\b/.test(m);
+  const m = norm(text).trim();
+  // Asked by name: "use o deskcrew…", "com o descrew…".
+  if (/\b(use|usa|usando|usar|com|pelo|via)( o)? (desk ?crew|descrew)\b/.test(m)) return true;
+  // Anything that sounds like building or changing software goes to the normal (coding) plan.
+  if (/\b(bug|erro|corrij\w*|corrig\w*|consert\w*|botao|teste\w*|layout|codigo|funcao|componente|implement\w*|adicion\w*|refator\w*|performance|otimiz\w*|modal|css|html|api|endpoint|commit|deploy|build|crie|criar|cria|desenvolv\w*|program\w*|construa|escreva|integr\w*|aplicativo|site|sistema|script|extensao|deskcrew|descrew)\b/.test(m)) return false;
+  // Otherwise only an order to do something on this PC: it starts with the action ("abra o Brave…", "quero que você abra…").
+  const s = m.replace(/^((por favor|pf|ei|oi|gerente|kai)[,!]?\s+|(quero|preciso) que (voce )?|(voce )?(pode|poderia|consegue)\s+)*/, '');
+  if (!/^(abr[ae]|abrir|clique|clica|clicar|digite|digita|feche|fecha|fechar|toque|toca|tocar|coloque|coloca|acesse|acessa|entre|entra|controle|controla)\b/.test(s)) return false;
+  return /\b(brave|chrome|edge|firefox|navegador|youtube|spotify|discord|whatsapp|bloco de notas|notepad|calculadora|explorador|janela|desktop|computador|pc)\b/.test(s);
 }
 
 export interface PlannedTask {
@@ -462,12 +466,20 @@ export class Manager {
       t.missionId,
     );
     // "Aceitar tudo" or "Autonomia total": accepted automatically. Deferred so the failing session finishes first.
+    // The mission must not settle as "failed" (and report it) in between: it is held until the decision lands.
     if (auto) {
+      this.svc.settleHold.add(t.id);
       setImmediate(() => {
-        if (pr.status !== 'pending' || !(this.svc.autoApprove() || this.svc.autonomy())) return;
-        this.decide({ role: 'operator', name: this.svc.autonomy() ? 'auto:autonomia-total' : 'auto:aceitar-tudo' }, pr.id, 'accepted', { quiet: true }).catch((e) =>
-          this.svc.store.emit({ kind: 'queue', action: 'auto_accept_failed', missionId: pr.missionId, taskId: pr.taskId, measured: true, data: { error: String((e as Error).message) } }),
-        );
+        const release = () => {
+          this.svc.settleHold.delete(t.id);
+          void this.svc.tick();
+        };
+        if (pr.status !== 'pending' || !(this.svc.autoApprove() || this.svc.autonomy())) return release();
+        this.decide({ role: 'operator', name: this.svc.autonomy() ? 'auto:autonomia-total' : 'auto:aceitar-tudo' }, pr.id, 'accepted', { quiet: true })
+          .catch((e) =>
+            this.svc.store.emit({ kind: 'queue', action: 'auto_accept_failed', missionId: pr.missionId, taskId: pr.taskId, measured: true, data: { error: String((e as Error).message) } }),
+          )
+          .finally(release);
       });
     }
     return pr;

@@ -175,7 +175,12 @@ function renderDeliveries() {
   report.className="small"; report.textContent="Ver relatório"; report.onclick=showDeliveryReport;
   const final = ['done','failed','cancelled'].includes(item.mission.status);
   if (!names.length) {
-    if(final) {
+    // Desktop missions deliver actions on the screen, not files: no "nothing delivered" warning for them.
+    const desktopOnly = (item.tasks||[]).length>0 && (item.tasks||[]).every(t=>t.role==='desktop');
+    if(final && desktopOnly) {
+      const ok = item.mission.status==='done';
+      box.innerHTML='<div class="'+(ok?'delivery-ok':'delivery-warning')+'"><b>'+(ok?'Feito no seu computador':'Não terminou no seu computador')+'</b><br>'+(ok?'Esta missão age na tela, não grava arquivos. Veja o que foi feito em “Quem faz o quê”.':'Veja o motivo no resumo da tarefa em “Quem faz o quê”.')+'</div>';
+    } else if(final) {
       box.innerHTML='<div class="delivery-warning"><b>Nenhum arquivo entregue</b><br>Esta missão terminou sem alterações verificadas no Git. Confira o resumo de cada tarefa em “Quem faz o quê”.</div>';
     }
     if(final) box.append(report);
@@ -756,8 +761,10 @@ async function setAutonomy(on: boolean) {
     '• o gerente decide sozinho: contrata agentes e passa tarefas travadas para outro, sem perguntar.',
     '',
     'Cada missão ainda pede a sua aprovação na primeira vez. Com “Aceitar tudo” ligado, ela é aprovada sozinha.',
-    'As chaves do cofre continuam só com a IA dona de cada uma, e tudo o que os agentes fazem fica nos eventos.',
-    '“Parar tudo” desliga na hora: devolve as permissões de antes, revoga as aprovações e pausa quem estiver rodando sem sandbox.',
+    'Atenção: com acesso total, o agente roda como o seu usuário do Windows. Ele consegue ler qualquer arquivo seu,',
+    'inclusive o cofre de chaves e os acessos da JL CON. Só ligue com IAs em que você confia.',
+    'Tudo o que os agentes fazem pelo Deskcrew fica nos eventos (textos digitados aparecem só pelo tamanho).',
+    '“Parar tudo” desliga na hora: devolve as permissões de antes, revoga as aprovações e pausa as missões que usavam o acesso.',
   ].join('\n');
   if (on && !confirm(msg)) return;
   const r = await act(() => rpc<{ autonomy?: { enabled: boolean } }>('setAutonomy', { enabled: on }));
