@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { AgentLook } from '../core/types.js';
 import { BUILDING, FLOORS, deskSlots, type FloorIndex } from './hq-layout.js';
+import { HqLife, cupMesh } from './hq-life.js';
+import { REST_AFTER_S, WALK_SPEED, approach, pathLength, pointAt, restSpots, walkPath, type HqStats } from './hq-life-rules.js';
 
 export type HqState = 'idle' | 'waiting' | 'working' | 'blocked' | 'reviewing' | 'done';
 export interface HqAgent {
@@ -466,7 +468,7 @@ function desk(id: string, color: string, wide = false): Desk {
 }
 
 // ───────── the scene ─────────
-interface Slot { person: Person; desk: Desk; data: HqAgent; standing: number; floor: FloorIndex }
+interface Slot { person: Person; desk: Desk; data: HqAgent; standing: number; floor: FloorIndex; walk?: number; idle?: number; cup?: THREE.Object3D }
 type Tween = { p0: THREE.Vector3; t0: THREE.Vector3; p1: THREE.Vector3; t1: THREE.Vector3; start: number; dur: number };
 
 export class HQ {
@@ -490,6 +492,8 @@ export class HQ {
   private ray = new THREE.Raycaster();
   private hover?: THREE.Object3D;
   private leds: THREE.Mesh[] = [];
+  private life: HqLife;
+  private spotCache = new Map<number, ReturnType<typeof restSpots>>();
   onPick: (id: string) => void = () => {};
   onView: (v: HqView) => void = () => {};
 
@@ -531,6 +535,7 @@ export class HQ {
     this.mgr = this.buildManager();
     this.layoutFloor(1);
     this.layoutFloor(2);
+    this.life = new HqLife(this.scene, this.floors, (i) => i !== 0, -D / 2 + 0.11, D / 2); // rest areas, wall screens, city
     this.camera.position.copy(this.overviewPose().p);
     this.controls.target.copy(this.overviewPose().t);
 
@@ -750,6 +755,11 @@ export class HQ {
     for (const f of relayout) this.layoutFloor(f);
   }
 
+  /** Numbers for the wall screens and the plaza totem (computed by wallStats() from the app's real state). */
+  setStats(stats: HqStats) {
+    this.life.setStats(stats);
+  }
+
   private makeSlot(a: HqAgent): Slot {
     const d = desk(a.id, a.color);
     const p = makePerson(a.id, a.look, a.color);
@@ -757,7 +767,10 @@ export class HQ {
     d.group.userData.agentId = a.id; // clicking the workstation also selects its owner
     d.group.add(p.root);
     this.floors[a.floor].add(d.group);
-    const s: Slot = { person: p, desk: d, data: a, standing: a.state === 'done' ? 1 : 0, floor: a.floor };
+    const cup = cupMesh();
+    cup.position.set(0, -0.29, 0.05);
+    p.armR.b.add(cup);
+    const s: Slot = { person: p, desk: d, data: a, standing: a.state === 'done' ? 1 : 0, floor: a.floor, cup };
     this.paintSlot(s, true);
     return s;
   }
@@ -972,15 +985,96 @@ export class HQ {
     });
     this.leds.forEach((l, i) => ((l.material as THREE.MeshStandardMaterial).emissiveIntensity = Math.sin(t * 3 + i * 1.7) > 0.2 ? 1.6 : 0.15));
     const camPos = this.camera.position;
+    this.life.tick(t, dt);
     for (const s of [this.mgr, ...this.slots.values()]) this.animate(s, t, dt, camPos);
     this.renderer.render(this.scene, this.camera);
   }
 
   private animate(s: Slot, t: number, dt: number, cam: THREE.Vector3) {
     const p = s.person;
-    const st = s.data.state;
     const k = Math.min(1, dt * 7);
     const ph = t + p.phase;
+    if (!this.awayPose(s, ph, dt)) this.deskPose(s, ph, k, dt);
+    this.placeLabels(s, ph, cam);
+  }
+
+  /** An agent with no work leaves the desk for the rest area (after REST_AFTER_S), and walks back when work arrives.
+   *  Driven only by the state the app derived from real tasks. Returns false while the agent is in its chair. */
+  private awayPose(s: Slot, ph: number, dt: number) {
+    if (s === this.mgr) return false;
+    const p = s.person;
+    const st = s.data.state;
+    s.idle = st === 'idle' ? (s.idle ?? 0) + dt : 0;
+    const ids = this.order[s.floor];
+    const i = ids.indexOf(s.data.id);
+    if (i < 0 || (!s.walk && s.idle < REST_AFTER_S)) {
+      if (s.cup) s.cup.visible = false;
+      return false;
+    }
+    let spots = this.spotCache.get(ids.length);
+    if (!spots) this.spotCache.set(ids.length, (spots = restSpots(ids.length)));
+    const spot = spots[i];
+    const d = s.desk.group.position;
+    const pts = walkPath({ x: d.x, z: d.z }, spot).map((q) => ({ x: q.x - d.x, z: q.z - d.z }));
+    const len = pathLength(pts);
+    const goal = s.idle >= REST_AFTER_S ? len : 0;
+    const before = Math.min(s.walk ?? 0, len);
+    s.walk = approach(before, goal, WALK_SPEED * (goal ? 1 : 1.6) * dt); // back to work a little faster
+    if (s.walk <= 0) {
+      if (s.cup) s.cup.visible = false;
+      return false;
+    }
+    const at = pointAt(pts, s.walk);
+    const resting = s.walk >= len - 1e-4 && goal > 0;
+    const k = Math.min(1, dt * 14);
+    const R = (o: THREE.Object3D, x: number, y = 0, z = 0) => {
+      o.rotation.x += (x - o.rotation.x) * k;
+      o.rotation.y += (y - o.rotation.y) * k;
+      o.rotation.z += (z - o.rotation.z) * k;
+    };
+    const back = goal < before;
+    const face = resting ? spot.face : back && s.walk < 0.6 ? 0 : back ? at.heading + Math.PI : at.heading; // sits down facing the desk
+    const dA = Math.atan2(Math.sin(face - p.root.rotation.y), Math.cos(face - p.root.rotation.y));
+    p.root.position.set(at.x, 0, at.z);
+    p.root.rotation.y += dA * Math.min(1, dt * 8);
+    const seatH = 0.5 / (0.95 * p.build);
+    const rise = Math.min(1, s.walk / 0.6); // gets up from / sits down in the chair over the first steps
+    const w = s.walk * 5.2; // stride phase follows the distance walked, so feet don't slide
+    p.hips.position.y = seatH + (0.81 - seatH) * rise + (resting ? 0 : Math.abs(Math.sin(w)) * 0.03);
+    if (s.cup) s.cup.visible = resting;
+    if (!resting) {
+      const sw = Math.sin(w) * 0.55 * rise;
+      R(p.legL.a, sw - 1.5 * (1 - rise));
+      R(p.legR.a, -sw - 1.5 * (1 - rise));
+      R(p.legL.b, 0.15 + Math.max(0, Math.sin(w + 1.2)) * 0.5 * rise + 1.5 * (1 - rise));
+      R(p.legR.b, 0.15 + Math.max(0, Math.sin(w + 1.2 + Math.PI)) * 0.5 * rise + 1.5 * (1 - rise));
+      R(p.armL.a, -sw * 0.8, 0, 0.08);
+      R(p.armR.a, sw * 0.8, 0, -0.08);
+      R(p.armL.b, -0.35);
+      R(p.armR.b, -0.35);
+      R(p.torso, 0.06);
+      R(p.head, 0.02);
+      return true;
+    }
+    // at the rest area: standing with a coffee, sipping now and then, looking at the colleagues around the table
+    const sip = Math.max(0, Math.sin(ph * 0.9)) ** 8;
+    R(p.legL.a, 0, 0, 0.04);
+    R(p.legR.a, 0, 0, -0.04);
+    R(p.legL.b, 0.05);
+    R(p.legR.b, 0.05);
+    R(p.armL.a, -0.08, 0, 0.12 + Math.sin(ph * 0.6) * 0.05);
+    R(p.armL.b, -0.25);
+    R(p.armR.a, -0.35 - sip * 0.5, 0, -0.18);
+    R(p.armR.b, -1.5 - sip * 0.6);
+    R(p.torso, -0.02 + Math.sin(ph * 0.5) * 0.02);
+    R(p.head, -sip * 0.25, Math.sin(ph * 0.33) * 0.55);
+    if (s.cup) s.cup.rotation.x = -(p.armR.a.rotation.x + p.armR.b.rotation.x + p.torso.rotation.x);
+    return true;
+  }
+
+  private deskPose(s: Slot, ph: number, k: number, dt: number) {
+    const p = s.person;
+    const st = s.data.state;
     s.standing += ((st === 'done' ? 1 : 0) - s.standing) * Math.min(1, dt * 3);
     const up = s.standing;
     // seated at the desk ↔ standing beside it (done = stands up and celebrates)
@@ -1048,6 +1142,11 @@ export class HQ {
         R(p.armR.b, -0.85);
         R(p.head, 0.02, Math.sin(ph * 0.4) * 0.2);
     }
+  }
+
+  private placeLabels(s: Slot, ph: number, cam: THREE.Vector3) {
+    const p = s.person;
+    const st = s.data.state;
     // labels: keep them above the head and readable from far away
     const headY = (p.hips.position.y + 0.08 + 0.69 + 0.32) * 0.95 * p.build;
     const wp = new THREE.Vector3();

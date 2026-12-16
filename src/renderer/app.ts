@@ -5,6 +5,7 @@ import { providerNames } from '../core/providers.js';
 import { lookFor } from './look.js';
 import { HQ, STATE_LABEL, type HqAgent, type HqState, type HqView } from './hq3d.js';
 import { FLOORS, floorOf, type FloorIndex } from './hq-layout.js';
+import { wallStats } from './hq-life-rules.js';
 
 declare global {
   interface Window {
@@ -443,6 +444,8 @@ function renderOfficeView() {
         bubble: pendingProps.length ? `${pendingProps.length} decisão(ões) pendente(s)` : m.status === 'running' ? `coordenando ${tasks.length} tarefas` : m.status === 'done' ? 'relatório pronto' : m.status === 'failed' ? 'preciso da sua decisão' : undefined,
       };
   hq?.update({ ...mgr, board: [...mgr.board, m ? `${tasks.length} tarefas · ${new Set(tasks.map((t) => t.agentId)).size} responsáveis` : ''].filter(Boolean) }, hqAgents);
+  // wall screens and plaza totem: only numbers the app already has (agents' states, this mission's tasks and metrics)
+  hq?.setStats(wallStats({ agents: hqAgents, metrics, missions, tasks: m ? tasks : undefined, pendingDecisions: pendingProps.length, workFloors: FLOORS.flatMap((f, i) => (f.key === 'direcao' ? [] : [i])) }));
 }
 
 function colorPatch(p: string) {
