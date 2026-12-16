@@ -1,3 +1,4 @@
+import { executorSelection, localRequest } from './manager-input.js';
 // Gerente Geral — the owner's single entry point.
 // Turns one natural-language message into a plan (tasks + dependencies), assigns each task to the agent
 // whose role and existing permissions fit, watches for stuck agents and proposes reassignment (never
@@ -259,10 +260,14 @@ export class Manager {
     assertCan(p, 'mission.create');
     const text = input.text?.trim();
     if (!text) throw new Error('mensagem vazia');
+    if (executorSelection(text)) throw new Error('Escolha o executor em “Executar com” ou informe --executor junto com a tarefa. Nenhuma missão criada.');
+    const local = localRequest(text);
+    if (local === 'ack') throw new Error('Nenhuma missão criada. Use os botões da proposta ou descreva a tarefa.');
+    if (local === 'delivery') throw new Error('Consulte a missão existente no painel de entregas ou use jlcon report <id>. Nenhuma nova missão foi criada.');
     // Mixed: tasks are spread over every ready AI (or the list given); each AI works with its own team.
     const mixed = input.executor === 'mixed';
     const team = mixed ? (await this.readyProviders()).filter((pv) => !input.providers?.length || input.providers.includes(pv)) : [];
-    if (mixed && !team.length) throw new Error('nenhuma IA pronta para o modo misto: conecte o login ou a chave de Codex, Claude ou Gemini na aba Integrações');
+    if (mixed && team.length < 2) throw new Error('A equipe mista precisa de duas CLIs prontas. Confira os logins em Integrações.');
     // No executor given (jlcon ask / MCP without --executor): the first AI that is ready on this computer.
     const chosen = mixed ? team[0] : ((input.executor as ProviderId | undefined) ?? (await this.readyProviders())[0]);
     if (!chosen) throw new Error('Nenhuma IA pronta neste computador. Abra a aba Integrações: faça login no Codex, Claude ou Gemini (ou guarde uma chave de API) e tente de novo.');
@@ -275,7 +280,7 @@ export class Manager {
 
     // 1) plan
     const rules = rulePlan(text);
-    const textOnly = TEXT_PROVIDERS.has(executor);
+    const textOnly = TEXT_PROVIDERS.has(executor) || (executor === 'gemini-cli' && !(await this.svc.hasSecret('gemini-api-key')));
     if (textOnly) {
       rules.tasks = [{ key: 'texto', title: 'Preparar resposta em Markdown', role: 'documentacao', prompt: text, dependsOn: [], requiredTools: ['fs.write','jlcon.read'] }];
       rules.testCommand = undefined;
@@ -293,6 +298,12 @@ export class Manager {
         tasks = ai.map((t) => ({ ...t, script: executor === 'simulated' ? rules.tasks.find((r) => r.role === t.role)?.script : undefined }));
         plan = { request: text, planner: plannerProvider, simulated: false, note: `plano feito por ${plannerProvider} (sua conta)`, executor };
       } catch (e) {
+        // A rejected account cannot execute the fallback tasks either. Do not fan out a known failure.
+        const failure = String((e as Error).message);
+        if (/out of credits|insufficient[_ ]quota|usage limit|rate limit|quota exceeded|billing|not logged in|unauthenticated|sem cr[eé]ditos|limite de uso|cota excedida/i.test(failure)) {
+          this.say('O provedor recusou o planejamento por limite de uso, cobrança ou autenticação. Nenhuma tarefa foi iniciada.');
+          throw new Error('O provedor recusou o planejamento. Confira a conta e a cota em Integrações. Nenhuma tarefa foi iniciada.');
+        }
         // The AI could not return a plan: its work still happens, split by the standard team template
         // (research/implementation ∥ tests ∥ review ∥ docs → verification), every task executed by the real AI.
         plan.note = `${plannerProvider} não devolveu um plano (${String((e as Error).message).slice(0, 160)}) → divisão padrão da equipe; cada tarefa é feita pela IA ${plannerProvider}`;
@@ -371,7 +382,10 @@ export class Manager {
     const role: RoleKey | undefined = t.role && Object.hasOwn(ROLES, t.role) ? (t.role as RoleKey) : roleOf(from);
     const req = t.requiredTools ?? [];
     // Same role, already holding every required tool. The manager never edits anyone's tools.
-    const previous = this.svc.state.proposals.filter(x=>x.taskId===t.id).map(x=>x.fromAgentId);
+    const previous = [
+      ...this.svc.state.proposals.filter(x => x.taskId === t.id).map(x => x.fromAgentId),
+      ...this.svc.state.sessions.filter(x => x.taskId === t.id).map(x => x.agentId),
+    ];
     const excluded = this.svc.state.agents.filter(a => a.provider !== from.provider || a.id === from.id || previous.includes(a.id));
     const to = role ? this.pick(role, req, { exclude: new Set(excluded.map(a=>a.id)) }) : undefined;
     const pr: Proposal = { id: newId('pr'), missionId: t.missionId, taskId: t.id, fromAgentId: from.id, toAgentId: to?.id, reason, status: 'pending', createdAt: now() };
@@ -385,7 +399,7 @@ export class Manager {
     );
     // "Aceitar tudo": a substitute with the same role and the same permissions is accepted automatically.
     // Deferred so the failing session finishes first; never when there is no substitute.
-    if (to && this.svc.autoApprove()) {
+    if (to && this.svc.autoApprove() && !/out of credits|insufficient[_ ]quota|usage limit|rate limit|quota exceeded|billing|sem cr[eé]ditos|limite de uso|cota excedida/i.test(reason)) {
       setImmediate(() => {
         if (pr.status !== 'pending' || !this.svc.autoApprove()) return;
         this.decide({ role: 'operator', name: 'auto:aceitar-tudo' }, pr.id, 'accepted').catch((e) =>

@@ -168,13 +168,24 @@ async function main() {
   await click('[data-tab="building"]');
   await evaluate(() => window.scrollTo(0, 0));
   await until(() => ['done', 'failed'].includes(mission.status), 90000);
-  report.mission = { status: mission.status, id: mission.id, tasks: tasks.map((t) => ({ id: t.id, status: t.status, files: t.result?.files.length })) };
+  report.mission = { status: mission.status, id: mission.id, tasks: tasks.map((t) => ({ id: t.id, status: t.status, error: t.error, files: t.result?.files.length })) };
   check('Missão de formulário simulada concluída', mission.status === 'done' && tasks.length >= 5 &&
     tasks.every((t) => t.status === 'done') && d.svc.state.sessions.every((s) => s.simulated));
   if (!await until(() => evaluate(() => !!document.querySelector('#side-tasks [data-diff]') && !!document.querySelector('#floors .tables')))) {
     throw new Error('A missão não apareceu nas tabelas com entregas.');
   }
   await capture('gerente');
+  const baseline = { missions:d.svc.state.missions.length, sessions:d.svc.state.sessions.length };
+  const reportVisible = await evaluate(() => {
+    const field=document.querySelector('#ask-text');
+    field.value='Onde tá o relatório e os arquivos?';
+    document.querySelector('#ask').requestSubmit();
+    const dialog=document.querySelector('#diff');
+    const ok=dialog.open && !!dialog.querySelector('#report-mission') && !!dialog.querySelector('#report-download');
+    if (dialog.open) dialog.close();
+    return ok;
+  });
+  check('Consulta de relatório sem nova missão',reportVisible && baseline.missions===d.svc.state.missions.length && baseline.sessions===d.svc.state.sessions.length);
   const zipFile=path.join(run,'entregas.zip');
   const download = new Promise(resolve=>{
     const timeout=setTimeout(()=>resolve(false),12000);

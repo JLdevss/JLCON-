@@ -1,3 +1,4 @@
+import { sendIpc } from '../core/ipc.js';
 // Electron main: owns the window and the owner token. Agent sessions run in a separate
 // daemon process (forked here), so the UI never executes tasks itself.
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
@@ -16,7 +17,15 @@ let restarts = 0;
 let mainWin: BrowserWindow | undefined;
 // `npm run tour`: automated UI tour on a throwaway JL CON home (never the owner's real data).
 const tourDir = process.env.JLCON_TOUR ?? (process.argv.includes('--tour') ? path.resolve('docs/proofs/sede-3d') : undefined);
-if (tourDir && !process.env.JLCON_HOME) process.env.JLCON_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'jlcon-tour-'));
+const capturing = Boolean(tourDir || process.env.JLCON_SHOTS);
+if (capturing) {
+  // Never share Chromium state or caches with the owner's running window.
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'jlcon-capture-profile-'));
+  app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
+  app.commandLine.appendSwitch('disable-accelerated-video-encode');
+}
+if (capturing && !process.env.JLCON_HOME) process.env.JLCON_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'jlcon-tour-'));
 const home = process.env.JLCON_HOME ?? path.join(os.homedir(), '.jlcon');
 // Tour and screenshot runs use the scripted test provider (no AI accounts on a throwaway home); normal use never does.
 if (tourDir || process.env.JLCON_SHOTS) process.env.JLCON_ALLOW_SIMULATED = '1';
@@ -43,8 +52,14 @@ function startDaemon(): Promise<{ url: string; token: string }> {
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
     daemon = child;
+    child.on('error', (error) => {
+      if (quitting || log.writableEnded) return;
+      log.write('Falha no canal do motor: ' + error.message + '\n');
+      if (!ready) reject(error);
+    });
     child.stdout?.pipe(log, { end: false });
     child.stderr?.pipe(log, { end: false });
+    child.once('close', () => log.end());
     let ready = false;
     child.on('message', (m: { type: string; id?: string; name?: string; url?: string; ownerToken?: string; message?: string }) => {
       if (m.type === 'secret-get') {
@@ -55,16 +70,16 @@ function startDaemon(): Promise<{ url: string; token: string }> {
         } catch {
           value = undefined;
         }
-        child.send({ type: 'secret', id: m.id, value });
+        sendIpc(child, { type: 'secret', id: m.id, value });
       } else if (m.type === 'secret-has') {
-        // Answer only yes/no: the key stays decrypted in this process alone.
+        // Answer only yes/no: checking for an entry never decrypts it.
         let value = false;
         try {
-          value = !!(m.name && VAULT_NAMES.has(m.name) && vault.get(m.name));
+          value = !!(m.name && VAULT_NAMES.has(m.name) && vault.has(m.name));
         } catch {
           value = false;
         }
-        child.send({ type: 'secret', id: m.id, value });
+        sendIpc(child, { type: 'secret', id: m.id, value });
       } else if (m.type === 'ready') {
         ready = true;
         resolve({ url: m.url!, token: m.ownerToken! });
@@ -88,6 +103,7 @@ function startDaemon(): Promise<{ url: string; token: string }> {
 
 /** Connection to a live engine, starting (or restarting) it when needed. Concurrent callers share one start. */
 async function ensureDaemon() {
+  if (quitting) throw new Error("A JL CON está fechando.");
   if (conn && daemon && daemon.exitCode === null) return conn;
   starting ??= startDaemon().finally(() => (starting = undefined));
   conn = await starting;
@@ -125,12 +141,13 @@ app.whenReady().then(async () => {
   const win = new BrowserWindow({
     width: tourDir ? 1600 : 1440,
     height: tourDir ? 960 : 920,
-    ...(tourDir ? { x: 40, y: 20, alwaysOnTop: true } : {}),
+    ...(capturing ? { show: false, paintWhenInitiallyHidden: true } : {}),
     backgroundColor: '#0e1014',
     title: 'JL CON',
-    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, ...(capturing ? { backgroundThrottling: false, offscreen: true } : {}) },
   });
   mainWin = win;
+  if (capturing) win.webContents.setFrameRate(30);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   await win.loadFile(path.join(__dirname, 'index.html'));
@@ -157,26 +174,33 @@ app.whenReady().then(async () => {
     const n = Number(process.env.JLCON_SHOT_COUNT ?? 3);
     for (let i = 0; i < n; i++) {
       await new Promise((r) => setTimeout(r, Number(process.env.JLCON_SHOT_MS ?? 3000)));
-      const img = await win.webContents.capturePage();
+      const img = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
       fs.writeFileSync(path.join(dir, `shot-${i}.png`), img.toPNG());
     }
     if (process.env.JLCON_SHOT_CLICK) {
       // click the first agent in the office, exactly like a user would, and capture the profile panel
       await win.webContents.executeJavaScript(`document.querySelector('#office .person:not([data-agent="manager"])').dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
       await new Promise((r) => setTimeout(r, 1200));
-      fs.writeFileSync(path.join(dir, 'shot-click.png'), (await win.webContents.capturePage()).toPNG());
+      fs.writeFileSync(path.join(dir, 'shot-click.png'), (await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG());
     }
     win.close();
   }
 });
 
 app.on('window-all-closed', () => {
-  // Disconnecting the IPC channel makes the daemon abort running sessions (killing their
-  // process trees) and exit; kill() is only the fallback.
+  // Exit only after the last window is gone and the engine has released the data folder.
+  // A stuck helper must not keep a windowless single-instance lock on Windows.
   quitting = true;
-  daemon?.disconnect();
-  setTimeout(() => {
-    daemon?.kill();
-    app.quit();
-  }, 1500);
+  mainWin = undefined;
+  const child = daemon;
+  if (!child || child.exitCode !== null) return app.exit(0);
+  const deadline = setTimeout(() => {
+    child.kill();
+    app.exit(0);
+  }, 5000);
+  child.once('close', () => {
+    clearTimeout(deadline);
+    app.exit(0);
+  });
+  if (child.connected) child.disconnect();
 });

@@ -1,3 +1,4 @@
+import { sendIpc } from '../core/ipc.js';
 import { apiAdapters } from '../adapters/api.js';
 // JL CON runtime: the process that executes agent sessions. Separate from the UI process.
 import http from 'node:http';
@@ -33,26 +34,44 @@ const UI_FILES: Record<string, string> = { '': 'text/html; charset=utf-8', 'inde
 const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 /** Vault reads go to the Electron main process over the fork IPC channel (the daemon never stores keys). */
-export function ipcSecrets(): SecretSource | undefined {
-  if (!process.send) return undefined;
+export function ipcSecrets(channel: NodeJS.Process = process): SecretSource | undefined {
+  if (!channel.send) return undefined;
   let n = 0;
-  const ask = <T>(type: 'secret-get' | 'secret-has', name: string, fallback: T) =>
-    new Promise<T>((resolve) => {
-      const id = `s${++n}`;
-      const on = (m: { type?: string; id?: string; value?: unknown }) => {
-        if (m?.type !== 'secret' || m.id !== id) return;
-        process.off('message', on);
-        clearTimeout(t);
-        resolve(m.value as T);
+  const pending = new Map<string, (value?: unknown) => void>();
+  const onMessage = (message: { type?: string; id?: string; value?: unknown }) => {
+    if (message?.type === 'secret' && message.id) pending.get(message.id)?.(message.value);
+  };
+  const disconnected = () => {
+    for (const finish of pending.values()) finish();
+  };
+  function ask(type: 'secret-get' | 'secret-has', name: string): Promise<unknown> {
+    if (!channel.connected) return Promise.resolve(undefined);
+    return new Promise((resolve) => {
+      const id = 's' + ++n;
+      const finish = (value?: unknown) => {
+        if (!pending.delete(id)) return;
+        clearTimeout(timer);
+        if (!pending.size) {
+          channel.off('message', onMessage);
+          channel.off('disconnect', disconnected);
+        }
+        resolve(value);
       };
-      const t = setTimeout(() => (process.off('message', on), resolve(fallback)), 5000);
-      process.on('message', on);
-      process.send!({ type, id, name });
+      const timer = setTimeout(finish, 5000);
+      if (!pending.size) {
+        channel.on('message', onMessage);
+        channel.once('disconnect', disconnected);
+      }
+      pending.set(id, finish);
+      sendIpc(channel, { type, id, name }, (sent) => { if (!sent) finish(); });
     });
+  }
   return {
-    get: (name) => ask<string | undefined>('secret-get', name, undefined),
-    // Existence checks never bring the decrypted key into this process.
-    has: async (name) => (await ask<unknown>('secret-has', name, false)) === true,
+    get: async (name) => {
+      const value = await ask('secret-get', name);
+      return typeof value === 'string' ? value : undefined;
+    },
+    has: async (name) => (await ask('secret-has', name)) === true,
   };
 }
 
@@ -231,12 +250,13 @@ export function engineAnswers(url: string, ms = 3000): Promise<boolean> {
 }
 
 async function runAsMain() {
+  const forked = !!process.send;
   const claimed = otherDaemon();
   const other = claimed && (await engineAnswers(claimed.url)) ? claimed : undefined;
   if (other) {
     // Two engines on the same data would overwrite each other's state; refuse instead of corrupting it.
     const message = `Outra JL CON (janela do app ou modo navegador) já está usando estes dados (processo ${other.pid}). Feche-a antes de abrir outra.`;
-    if (process.send) process.send({ type: 'error', message }, () => process.exit(3));
+    if (forked) sendIpc(process, { type: 'error', message }, () => process.exit(3));
     else {
       console.error(message);
       process.exit(3);
@@ -244,12 +264,17 @@ async function runAsMain() {
     return;
   }
   const d = await startDaemon({ port: arg('--port') ? Number(arg('--port')) : undefined, ownerTokenFile: arg('--owner-token-file'), secrets: ipcSecrets() });
-  // When forked by the Electron main process, hand the owner token over IPC (never on disk).
-  if (process.send) process.send({ type: 'ready', url: d.url, ownerToken: d.ownerToken });
-  else console.log(`JL CON daemon em ${d.url} (home: ${jlconHome()})`);
-  const stop = () => d.close().then(() => process.exit(0));
-  process.on('SIGINT', stop);
-  process.on('SIGTERM', stop);
-  process.on('disconnect', stop);
+  let stopping = false;
+  const stop = () => {
+    if (stopping) return;
+    stopping = true;
+    void d.close().then(() => process.exit(0));
+  };
+  process.once('SIGINT', stop);
+  process.once('SIGTERM', stop);
+  if (forked) {
+    process.once('disconnect', stop);
+    sendIpc(process, { type: 'ready', url: d.url, ownerToken: d.ownerToken }, (sent) => { if (!sent) stop(); });
+  } else console.log('JL CON daemon em ' + d.url + ' (home: ' + jlconHome() + ')');
 }
 if (isMain) void runAsMain();

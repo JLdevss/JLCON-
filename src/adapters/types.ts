@@ -32,6 +32,7 @@ export interface IntegrationStatus {
   kind: 'cli' | 'api' | 'desktop' | 'test' | 'system';
   state: IntegrationState;
   installed: boolean;
+  textOnly?: boolean;
   authenticated: boolean | 'unknown';
   compatible: boolean | 'unknown';
   version?: string;

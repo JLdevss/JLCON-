@@ -1,3 +1,4 @@
+import { sendIpc } from '../core/ipc.js';
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { childEnvironment } from './process.js';
@@ -14,13 +15,19 @@ export function findTools(scope: Scope = 'auto', folders: string[] = []): Promis
     });
     const timeout = setTimeout(() => { child.kill(); reject(Error('A busca excedeu o tempo limite. Escolha uma pasta menor.')); }, scope === 'full' ? 105000 : 60000);
     child.once('error', (e) => {clearTimeout(timeout);reject(e);});
-    child.once('exit', () => {clearTimeout(timeout);reject(Error('A busca local foi interrompida.'));});
+    child.once('close', (code) => {clearTimeout(timeout);reject(Error('A busca local foi interrompida (código ' + String(code ?? '-') + ').'));});
     child.once('message', (m: { result?: Inventory; error?: string }) => {
       clearTimeout(timeout);
+      if (child.connected) child.disconnect();
       if (m.result) resolve(m.result);
       else reject(Error(m.error || 'Busca local indisponível.'));
     });
-    child.send({scope, folders});
+    sendIpc(child, {scope, folders}, (sent) => {
+      if (sent) return;
+      clearTimeout(timeout);
+      child.kill();
+      reject(Error('Não foi possível iniciar a busca local.'));
+    });
   });
 }
 

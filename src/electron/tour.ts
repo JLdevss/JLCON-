@@ -15,8 +15,7 @@ export async function runTour(win: BrowserWindow, rpc: Rpc, dir: string) {
   const js = <T>(code: string) => wc.executeJavaScript(code) as Promise<T>;
   const shot = async (name: string) => {
     console.log('[tour] shot', name);
-    win.focus();
-    fs.writeFileSync(path.join(dir, name), (await wc.capturePage()).toPNG());
+    fs.writeFileSync(path.join(dir, name), (await wc.capturePage(undefined, { stayHidden: true, stayAwake: true })).toPNG());
   };
   const steps: { step: string; ok: boolean; detail: unknown }[] = [];
   const check = (step: string, ok: boolean, detail: unknown) => steps.push({ step, ok, detail });
@@ -107,6 +106,7 @@ export async function runTour(win: BrowserWindow, rpc: Rpc, dir: string) {
   let distributed = false;
   let tDist = 0;
   let hero = false;
+  let completedAt = 0;
   const t0 = Date.now();
   let n = 0;
   while (Date.now() - t0 < 70_000) {
@@ -137,7 +137,13 @@ export async function runTour(win: BrowserWindow, rpc: Rpc, dir: string) {
       await clickSel('#follow');
     }
     if (distributed && hero && n < 3 && (Date.now() - t0) % 4000 < 520) await shot(`05-estados-${++n}.png`);
-    if (cur && ['done', 'failed'].includes(cur.mission.status)) break;
+    if (cur?.mission.status === 'failed') break;
+    if (cur?.mission.status === 'done') {
+      // The renderer polls separately. Give it time to show the last task's result
+      // before evaluating the timeline, even if the daemon has already finished.
+      completedAt ||= Date.now();
+      if (team.every((a) => timeline[a.name]?.at(-1) === 'done') || Date.now() - completedAt >= 8_000) break;
+    }
   }
   const tls = Object.values(timeline);
   const seen = new Set(tls.flat());

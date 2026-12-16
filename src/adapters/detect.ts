@@ -131,7 +131,7 @@ async function gemini(hasKey: boolean): Promise<IntegrationStatus> {
   const detail = hasKey
     ? 'chave de API no cofre do sistema · cada sessão usa uma configuração isolada do Gemini'
     : login
-      ? 'Login configurado, ainda sem validação de acesso pelo provedor.'
+      ? 'Login configurado, acesso a verificar. Somente texto. Para editar arquivos, salve a chave do Gemini CLI no cofre.'
       : 'sem login e sem chave: adicione uma chave de API do Google AI Studio no cofre';
-  return finish({ ...base, installed: true, authenticated: hasKey ? 'unknown' : login ? 'unknown' : false, compatible, version: v.stdout.trim().split('\n')[0], path: bin.path, detail });
+  return finish({ ...base, installed: true, textOnly: !hasKey, authenticated: hasKey ? 'unknown' : login ? 'unknown' : false, compatible, version: v.stdout.trim().split('\n')[0], path: bin.path, detail });
 }

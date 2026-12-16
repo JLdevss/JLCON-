@@ -276,3 +276,6 @@ button:disabled,input:disabled { opacity:.48; cursor:default; }
 .accept-banner button { margin-left: auto; }
 .hq-unsupported { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; padding: 30px; color: var(--muted); }
 .hq-unsupported b { color: var(--text); font-size: 16px; }
+#report-mission { display:block; width:100%; max-width:100%; margin:10px 0; }
+#diff-body { overflow-wrap:anywhere; }
+#delivery-summary button + button { margin-left:6px; }

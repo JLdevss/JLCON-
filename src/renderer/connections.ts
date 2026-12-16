@@ -26,12 +26,13 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
   const target=el('#integrations');
   let list:IntegrationStatus[]=[];
   let busy=false;
+  const textOnly = (id: string) => TEXT_PROVIDERS.has(id) || !!list.find(s => s.provider === id)?.textOnly;
   const exec=el<HTMLSelectElement>('#ask-executor');
   let missing='';
   const controls=() => {
     const none = !exec.value || !!exec.selectedOptions[0]?.disabled;
     el<HTMLButtonElement>('#ask-send').disabled = none;
-    const text = TEXT_PROVIDERS.has(exec.value);
+    const text = textOnly(exec.value);
     el('#executor-note').textContent = none ? (missing || 'Nenhuma IA pronta. Abra Integrações para fazer login ou guardar uma chave.') :
       text ? 'Uma resposta em Markdown, sem acesso a código ou terminal.' :
       exec.value==='mixed' ? 'Distribui tarefas entre CLIs compatíveis com login confirmado. Pode consumir a cota de cada uma.' :
@@ -69,7 +70,7 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
     const selectRow=(s:IntegrationStatus)=>`<article class="i-tool" data-provider="${s.provider}"><div class="i-title"><b>${esc(s.label)}</b><span class="state ${s.state}">${stateName(s)}</span></div>
       <div class="i-detail">${esc(s.detail)}</div>
       ${s.path?`<details><summary>${esc(s.version||'Versão não informada')} · Ver caminho</summary><code>${esc(s.path)}</code></details>`:''}
-      <div class="i-actions">${s.kind==='cli'&&s.installed&&s.compatible===true&&s.authenticated!==false?`<button class="small" data-use="${s.provider}">Usar ${TEXT_PROVIDERS.has(s.provider)?'para texto':'na missão'}</button>`:''}
+      <div class="i-actions">${s.kind==='cli'&&s.installed&&s.compatible===true&&s.authenticated!==false?`<button class="small" data-use="${s.provider}">Usar ${textOnly(s.provider)?'para texto':'na missão'}</button>`:''}
       ${s.installed&&LOGIN_CLIS.has(s.provider)&&s.authenticated!==true?`<button class="small${s.authenticated===false?' primary':''}" data-login="${s.provider}">${s.authenticated===false?'Entrar':'Entrar / conferir login'}</button>`:''}
       ${s.provider==='gemini-cli'&&vault?'<button class="small" data-key="gemini-cli">Chave do Gemini CLI</button>':''}</div></article>`;
     el('#i-tools').innerHTML=[...tools,...list.filter(s=>['system','desktop'].includes(s.kind))].map(selectRow).join('');
@@ -78,7 +79,7 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
       const s=list.find(s=>s.provider===o.value);
       if (s) {
         o.disabled=!s.installed || s.compatible===false || s.authenticated===false || s.state==='error'&&s.compatible!==true;
-        o.textContent=`${s.label}${TEXT_PROVIDERS.has(s.provider)?' · texto':''}${o.disabled?' — '+stateName(s):s.authenticated==='unknown'?' · a verificar':''}`;
+        o.textContent=`${s.label}${textOnly(s.provider)?' · texto':''}${o.disabled?' — '+stateName(s):s.authenticated==='unknown'?' · a verificar':''}`;
       }
       if (o.value==='mixed') o.disabled=ready.length<2;
     }
@@ -190,7 +191,8 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
   const setAuto=(on:boolean)=>{
     autoOn=on;
     el('#i-auto-box').classList.toggle('hidden',!on);
-    if(on)void autoSetup();
+    // The initial scan and the extended scan share a single worker slot.
+    if(on) void firstRefresh.then(() => autoSetup());
   };
   button('#i-auto-run',()=>autoSetup(true));
   button('#i-auto-undo',async()=>{
@@ -207,7 +209,7 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
   button('#i-folders',async()=>{const folders=await window.jlcon?.pickFolders?.();if(folders?.length)await scan('folders',folders);});
   button('#i-mcp',mcp);
   el('#auto-status').onclick=()=>el<HTMLButtonElement>('[data-tab="integrations"]').click();
-  void refresh();
+  const firstRefresh = refresh();
   return { setAuto };
 }
 

@@ -49,9 +49,21 @@ export async function headOf(dir: string): Promise<string> {
   return (await git(dir, ["rev-parse", "HEAD"])).trim();
 }
 
+// Git enumerates sibling worktrees while creating a new one. On Windows the
+// sibling's "commondir" may not exist yet. Serialize registration per repository
+// only. Once a worktree is ready the agent runs independently of the queue.
+const registering = new Map<string, Promise<void>>();
 export async function addWorktree(repo: string, worktreeDir: string, branch: string): Promise<void> {
-  if (fs.existsSync(worktreeDir)) return;
-  await git(repo, ['worktree', 'add', '-q', '-b', branch, worktreeDir, 'main']);
+  const absolute = fs.realpathSync(repo);
+  const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+  const previous = registering.get(key) ?? Promise.resolve();
+  const current = previous.catch(() => {}).then(async () => {
+    if (fs.existsSync(worktreeDir)) return;
+    await git(repo, ['worktree', 'add', '-q', '-b', branch, worktreeDir, 'main']);
+  });
+  registering.set(key, current);
+  try { await current; }
+  finally { if (registering.get(key) === current) registering.delete(key); }
 }
 
 export function parseNumstat(out: string): FileStat[] {

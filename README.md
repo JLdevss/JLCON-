@@ -3,17 +3,37 @@
 Microempresa de IA no seu computador: você monta uma equipe de agentes com as **suas** ferramentas
 (Codex CLI, Claude Code…), dá uma missão e acompanha, por andar, quem está fazendo o quê, em paralelo,
 com entregas verificáveis (diff Git, testes rodados pela própria JL CON, eventos).
-Download grátis, sem venda de agentes, sem cobrança. Projeto novo, separado dos sistemas da JL Devs.
+Cada usuário configura suas próprias contas. A CLI ou a API escolhida pode consumir cota e gerar cobranças.
 
-> Estado: **v0.1 — primeira entrega**, testada só no Windows 11. Veja a [matriz](#matriz-o-que-é-real-o-que-é-simulado-o-que-falta).
+> **0.1.1 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
+
+## Comece pelo painel
+
+1. Abra a JL CON e entre em **Integrações**. A busca inicial examina as instalações locais conhecidas. O painel separa o programa instalado, a versão compatível e o login informado pela CLI. Só uma tarefa bem-sucedida confirma que a conta pôde executar o trabalho naquele momento.
+2. Confira se o Git está disponível. A JL CON cria um repositório descartável para cada missão e uma cópia separada para cada sessão. As CLIs e seus pré-requisitos precisam estar instalados. Para instalações fora das pastas usuais, escolha a pasta ou use a busca ampliada. A busca informa se atingiu seu limite.
+3. Selecione o executor. Uma nova missão pode abrir várias sessões. Uma pergunta como “Onde está o relatório e os arquivos?” consulta as entregas sem gastar cota. Um comando isolado como “use apenas o Codex” altera a seleção para a próxima missão.
+4. Selecione o projeto no topo e abra **Ver relatório**. Confira as tarefas e use **Baixar entregas em ZIP** quando houver alterações registradas. Uma entrega parcial pode estar incompleta. O arquivo exportado não substitui o projeto original.
+
+### Diagnóstico local
+
+No PowerShell, use npm.cmd quando a execução de scripts estiver desativada. Depois do build, os comandos a seguir consultam as instalações. A varredura por nomes não executa candidatos. O comando de status consulta as CLIs reconhecidas.
+
+```powershell
+node dist/jlcon.mjs scan --json
+node dist/jlcon.mjs scan --folder "D:\Ferramentas" --json
+node dist/jlcon.mjs scan --full --json
+node dist/jlcon.mjs status
+```
+
+Para gerar o instalador, trabalhe numa pasta de caminho curto com as dependências no mesmo disco. Reserve espaço de extração no disco temporário. O comando npm.cmd run dist cria o pacote localmente, sem publicação.
 
 ## Como rodar
 
 Requisitos: Node 22+ (testado com 26.13), Git.
 
 ```powershell
-npm install
-npm test          # build + testes automatizados (93 em 16 arquivos em 15/12/2026)
+npm ci
+npm test          # build + testes automatizados (142 em 24 arquivos em 16/12/2026)
 npm run app       # abre o app (Electron)
 npm run web -- --brave   # mesma interface no navegador local (Brave), sem o Electron
 npm run tour      # roteiro automático da sede 3D: cliques e teclas reais, PNGs e clipe em docs/proofs/sede-3d
@@ -136,54 +156,24 @@ daemon (processo separado, 127.0.0.1, tokens por papel) ── executa sessões
 - **Segredos**: chaves de API ficam no cofre do sistema (Electron safeStorage), fora da interface e dos logs; cada
   provedor recebe só a própria chave. Tokens e padrões de chave são removidos de eventos/logs.
 
-## Matriz: o que é real, o que é simulado, o que falta
+## Validação no Windows
 
-Testado em 15/12/2026, Windows 11 Pro 10.0.26300, Node 26.13.1, Electron 45.7.
+| Área | O que foi verificado |
+|---|---|
+| Codex CLI | Quatro processos em paralelo na prova anterior, com 16 testes do formulário. Na versão 0.1.1, o executável x64 gravou hello.txt com o conteúdo esperado e um commit confirmado. O saldo e os limites da conta podem mudar. |
+| Claude Code | Comandos de integração e MCP. A identificação do login pela CLI não garantiu uma resposta utilizável da conta na missão mista. |
+| Gemini CLI | Registro e remoção de MCP. O login pessoal usa o modo texto. A edição exige chave própria da CLI e perfil isolado. |
+| Hermes e Grok Build | Adaptadores de texto. Sem confirmação de inferência real nesta rodada. |
+| APIs | OpenAI, Anthropic, Gemini, DeepSeek e xAI em testes de protocolo com respostas simuladas. Exigem chave e modelo. |
+| Integrações adicionais | Outros nomes encontrados pela busca são inventário. Cada executor requer um adaptador compatível. |
+| MCP | O teste tests/mcp-registration.live.mjs usa perfis descartáveis. Confirmou inclusão, leitura, proteção de registro substituído, remoção e revogação no Codex, Claude e Gemini. Não executa missões de IA. |
+| Sede 3D | Dez etapas do tour com a equipe simulada, incluindo clique no agente, câmera, atualização de estado e volta à visão geral. A captura usa renderização fora da tela. |
+| Interface | O teste scripts/smoke-ui.cjs verifica a busca, relatório, download, diferenças e rolagem em duas larguras. As tarefas desse teste seguem um roteiro sem IA. |
+| Desktop | A prova de janelas do Deskcrew com roteiro controlado é histórica. O controle por agentes reais continua sem validação nesta rodada. |
+| Outros sistemas | Sem validação desta versão em macOS ou Linux. |
 
-| Item | Situação | Evidência |
-|---|---|---|
-| Gerente Geral: 1 mensagem → plano → 5 tarefas com dependências → atribuição por papel → relatório | **Funcionou** (planejador simulado + roteiro de teste) | `tests/manager.test.ts`; capturas `site/manager-plan.png`, `site/manager-report.png` |
-| Gerente: agente falha → proposta para colega com as mesmas permissões (ignora quem não tem) → aceita → missão conclui | **Funcionou** | teste "failing agent…": ferramentas de todos idênticas antes/depois |
-| Gerente: agente sem atividade → detectado, interrompido e reatribuído | **Funcionou** | teste "goes silent…" |
-| Missão com IA real: 4 sessões do Codex em paralelo (`scripts/acceptance.mjs --use-codex`) | **Funcionou** (rodada feita pelo Codex em 15/12/2026, relatada por ele) | pasta temporária da prova, não versionada; repetir com `node scripts/acceptance.mjs --use-codex` |
-| Executor de sessões em paralelo (processos reais, worktrees, diff, testes) | **Funcionou de verdade** | `tests/orchestrator.test.ts`: 4 sessões simultâneas + 1 dependente, 5 PIDs distintos |
-| Fila e limite configurável de sessões | **Funcionou** | teste com limite 2: nunca mais de 2, resto na fila |
-| Pausar / cancelar (mata árvore de processos, revoga desktop) | **Funcionou** | teste de cancelamento |
-| Mão dupla: cliente MCP cria/edita subagente → CLI acha → tarefa → painel | **Funcionou no nível de protocolo** | `tests/two-way.test.ts` (cliente MCP do SDK oficial, não uma IA) |
-| Mesma ação via IA externa real (Codex/Claude chamando o MCP) | **Não testado** | bloqueado pelas contas (abaixo) |
-| Sede 3D navegável: visão geral → zoom no andar → clique no agente → missão ao gerente → tarefas distribuídas → estados mudam → visão geral | **Funcionou** (roteiro automático com teclas e cliques reais na janela, 7/7) | `docs/proofs/sede-3d/tour-report.json`, PNGs e `zoom-ate-a-mesa.mp4`/`.gif` na mesma pasta; agentes no roteiro de teste (SIMULAÇÃO) |
-| Câmera "acompanhar" segue quem pegou cada tarefa | **Funcionou** | mesmo relatório (visitou Ana e Téo) |
-| Ação do Deskcrew no painel do agente | **Implementado, não exercitado nesta rodada** | lê só eventos `desk` gravados pelo daemon; a cena não desenha cursor nem clique |
-| Modo navegador (Brave) com pareamento de uso único | **Funcionou** | `tests/web-and-hq.test.ts` (cookie HttpOnly, link de uso único, origem/Host, só arquivos da UI) |
-| Aceitar tudo: dono liga/desliga, reatribuição automática com as mesmas permissões, desktop só nas janelas nomeadas, desligar revoga | **Funcionou** | `tests/accept-all.test.ts` |
-| Aceitar tudo: busca nos discos + MCP no Codex, Claude e Gemini + cópia da config + desfazer | **Funcionou** (CLIs reais, configs em pastas temporárias) | `node scripts/auto-setup-proof.mjs`: 3 de 3 conectadas e desfeitas, cada uma conferida pelo próprio `mcp list` |
-| Estados animados a partir de eventos reais: trabalhando, esperando, travado, entregue, livre | **Funcionou** | trabalhando/esperando/entregue com roteiro de teste; **travado com falha real do Codex** ("out of credits") |
-| Clique no personagem: tarefa atual + motivo, histórico real, personalização (cabelo, roupa, acessório, cores) | **Funcionou** | `site/office-profile.png`; aparência é ficção editável, validada no servidor, separada da atividade |
-| Cor do avatar = cor do cursor no Deskcrew | **Não implementado** | o Deskcrew escolhe a cor pelo nome; a roupa do personagem usa a cor do agente |
-| Tabelas e chat como painéis secundários (Gerente · Quem faz o quê · Tabelas) | **Funcionou** | mesmas capturas |
-| Deskcrew: 4 cursores, 4 sessões, 4 janelas descartáveis | **Funcionou de verdade no Windows** | `docs/proofs/*/REPORT.md`: estado final das janelas + eventos + log do Deskcrew batem |
-| Deskcrew: recusa de janela não autorizada | **Funcionou** | mesmo relatório |
-| Deskcrew: as sessões eram IA? | **Não — roteiro de teste** | processos reais com roteiro fixo, marcados "SIMULADO · sem IA" |
-| Deskcrew: cor do avatar = cor do cursor | **Não implementado** | o Deskcrew escolhe a cor pelo nome do agente; não achei opção documentada para fixar cor |
-| Overlay visual dos cursores na tela | **Não verificado** | só cliques/eventos/log foram conferidos |
-| Codex CLI 0.171 (adaptador `codex exec --json`) | **Pronto** | login confirmado por `codex login status`; sandbox do Windows repassado ao `exec` |
-| Claude Code 2.1.330 (adaptador `claude -p stream-json`) | **Falta login** | encontrado (cópia do app desktop); `claude auth status` → não autenticado. Botão **Entrar** abre `claude auth login` |
-| Hermes Agent 0.23.5 | **Adaptador de texto**; autenticação não verificada | `tests/hermes.test.ts`; botão Entrar abre `hermes setup` |
-| Gemini CLI 0.72 | **Adaptador**; login configurado no computador, acesso ainda não validado por uma sessão | `tests/cli-profiles.test.ts` |
-| Grok Build | **Não instalado** | |
-| APIs (OpenAI, Anthropic, Gemini, DeepSeek, xAI) + cofre | **Implementado**, sem chave real testada | `tests/api.test.ts` |
-| macOS / Ubuntu (X11 e Wayland separados) | **Não testado** | código de processos tem ramo POSIX, sem validação |
-| Instaladores | **Não existem** | o site não publica downloads |
+## Dados locais e diagnóstico
 
-### O que só você pode fazer
+O histórico, os relatórios, o cofre, as cópias de trabalho e os registros ficam na pasta .jlcon do usuário. Trate essa pasta como privada. O arquivo daemon.json contém um token de operação local durante a execução. Não publique essa pasta, configurações de CLI, backups, chaves, logs brutos nem capturas com informações de contas. As conexões MCP permitem que clientes iniciem missões. Ative somente as que você deseja usar.
 
-- Claude Code: clicar em **Entrar** na aba Integrações (abre `claude auth login`) e terminar o login na janela.
-- Grok Build: instalar, se quiser usá-lo (a JL CON não instala nada sozinha).
-- APIs: guardar chave e modelo no cofre pela aba Integrações.
-
-## Próximos passos
-
-1. Rodar a missão de exemplo com 4 sessões reais de IA assim que uma conta estiver liberada; repetir a prova do
-   Deskcrew com agentes de IA chamando `desktop_click` pelo MCP.
-2. Adaptadores Hermes e Grok Build (a partir da `--help` da versão instalada), conexões por API com cofre do sistema.
-3. Validar macOS e Ubuntu (X11 e Wayland separadamente); instaladores assinados só depois de testados.
+Para testar, execute npm.cmd run typecheck e npm.cmd test. O tour usa npm.cmd run tour. O roteiro de aceitação com quatro sessões reais requer a opção explícita --use-codex e consome cota. O aplicativo não deve ser considerado um ambiente de isolamento para executar código não confiável.
