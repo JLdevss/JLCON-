@@ -1,6 +1,6 @@
 {
   "name": "jlcon",
-  "version": "0.1.0",
+  "version": "0.1.4",
   "description": "JL CON — microempresa de IA local",
   "main": "dist/main.cjs",
   "scripts": {
@@ -14,7 +14,8 @@
     "jlcon": "node dist/jlcon.mjs",
     "pretest": "npm run build",
     "icon": "electron scripts/make-icon.cjs",
-    "dist": "npm run build && electron-builder --win nsis --publish never"
+    "dist": "npm run build && npm run vendor:deskcrew && electron-builder --win nsis msi --x64 --publish never",
+    "vendor:deskcrew": "node scripts/vendor-deskcrew.mjs"
   },
   "license": "UNLICENSED",
   "type": "module",
@@ -52,7 +53,10 @@
     },
     "files": [
       "dist/**/*",
-      "package.json"
+      "package.json",
+      "vendor/deskcrew/deskcrew.exe",
+      "vendor/deskcrew/LICENSE",
+      "vendor/deskcrew/SOBRE.txt"
     ],
     "asar": false,
     "win": {
@@ -66,6 +70,13 @@
       ],
       "icon": "build/icon.png",
       "signAndEditExecutable": true
+    },
+    "msi": {
+      "artifactName": "JL-CON-Setup-${version}-x64.msi",
+      "oneClick": false,
+      "perMachine": false,
+      "runAfterFinish": false,
+      "shortcutName": "JL CON"
     },
     "nsis": {
       "oneClick": false,

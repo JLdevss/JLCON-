@@ -57,11 +57,12 @@ async function claude(): Promise<IntegrationStatus> {
 async function deskcrew(): Promise<IntegrationStatus> {
   const bin = locateDeskcrew();
   const base = { provider: 'deskcrew' as const, label: 'Deskcrew (controle de desktop)', kind: 'desktop' as const, adapterImplemented: true };
-  if (!bin) return finish({ ...base, installed: false, authenticated: false, compatible: false, detail: 'deskcrew não encontrado (defina JLCON_DESKCREW_PATH ou instale você mesmo)' });
+  if (!bin) return finish({ ...base, installed: false, authenticated: false, compatible: false, detail: 'deskcrew não encontrado: esta instalação não trouxe a cópia incluída e não há deskcrew no PATH (ou defina JLCON_DESKCREW_PATH)' });
   const v = await execText(bin.command, ['--version']);
   const platformNote =
     process.platform === 'win32' ? 'Windows: testado nesta máquina' : process.platform === 'linux' ? (process.env.WAYLAND_DISPLAY ? 'Wayland: parcial, não testado' : 'X11: não testado') : 'macOS: não testado';
-  return finish({ ...base, installed: true, authenticated: true, compatible: v.code === 0, version: v.stdout.trim(), path: bin.path, detail: platformNote });
+  const source = bin.via === 'incluído na JL CON' ? 'cópia incluída na JL CON' : `origem: ${bin.via}`;
+  return finish({ ...base, installed: true, authenticated: true, compatible: v.code === 0, version: v.stdout.trim(), path: bin.path, detail: `${platformNote} · ${source} · controle começa negado` });
 }
 
 const API_PROVIDERS: [ProviderId, string][] = [
@@ -131,7 +132,7 @@ async function gemini(hasKey: boolean): Promise<IntegrationStatus> {
   const detail = hasKey
     ? 'chave de API no cofre do sistema · cada sessão usa uma configuração isolada do Gemini'
     : login
-      ? 'Login configurado, ainda sem validação de acesso pelo provedor.'
+      ? 'Login configurado, acesso a verificar. Somente texto. Para editar arquivos, salve a chave do Gemini CLI no cofre.'
       : 'sem login e sem chave: adicione uma chave de API do Google AI Studio no cofre';
-  return finish({ ...base, installed: true, authenticated: hasKey ? 'unknown' : login ? 'unknown' : false, compatible, version: v.stdout.trim().split('\n')[0], path: bin.path, detail });
+  return finish({ ...base, installed: true, textOnly: !hasKey, authenticated: hasKey ? 'unknown' : login ? 'unknown' : false, compatible, version: v.stdout.trim().split('\n')[0], path: bin.path, detail });
 }

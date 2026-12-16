@@ -1,13 +1,13 @@
 // RPC methods for connecting AI CLIs to JL CON (MCP) and for the opt-in folder scan.
-// Every change to another program's config happens only here, only for the owner: after a click, or
-// automatically when the owner turned on "Aceitar tudo" (with a config backup and a one-click undo).
+// Changes to CLI profiles require an explicit owner action.
+// Background discovery cannot authorize a new registration.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { Service } from '../core/service.js';
 import type { Principal } from '../core/types.js';
 import { assertCan } from '../core/permissions.js';
-import { AI_IDENTITY, MCP_PROVIDERS, backupConfig, isConnected, locateFor, mcpCommands, preview, run, tokenFileFor, type McpLaunch, type McpProvider } from '../adapters/mcp-connect.js';
+import { AI_IDENTITY, MCP_PROVIDERS, backupConfig, isConnected, matchesRegistration, locateFor, mcpCommands, preview, run, tokenFileFor, type McpLaunch, type McpProvider } from '../adapters/mcp-connect.js';
 import { locateCodex, locateClaude, locateGemini, locateGrok, locateHermes } from '../adapters/locate.js';
 import { TARGETS, applyToolPaths, isAllowedToolPath } from '../adapters/discover.js';
 import { findTools, type Inventory } from '../adapters/inventory.js';
@@ -26,12 +26,21 @@ export function integrationMethods(svc: Service, opts: { mcpEnv?: Record<string,
     const base = svc.mcpLaunchBase();
     if (!base) throw new Error('servidor MCP da JL CON indisponível neste modo');
     const env: Record<string, string> = { ELECTRON_RUN_AS_NODE: '1', JLCON_TOKEN_FILE: tokenFileFor(svc.store.dir, p), JLCON_CLIENT: AI_IDENTITY[p] };
-    if (process.env.JLCON_HOME) env.JLCON_HOME = process.env.JLCON_HOME;
-    return { command: base.command, args: base.args, env: { ...env, ...(opts.mcpEnv ?? {}) } };
+    if (process.env.JLCON_HOME || opts.mcpEnv) env.JLCON_HOME = svc.store.dir;
+    // Overrides that isolate the CLI process must never be copied to its persistent MCP entry.
+    return { command: base.command, args: base.args, env };
   };
 
+  const updating = new Set<McpProvider>();
+  async function exclusive<T>(provider: McpProvider, action: () => Promise<T>): Promise<T> {
+    if (updating.has(provider)) throw new Error('Já existe uma alteração MCP em andamento para esta CLI.');
+    updating.add(provider);
+    try { return await action(); }
+    finally { updating.delete(provider); }
+  }
+
   /** Register the JL CON MCP in one CLI. `auto`: skip (no throw) when an entry exists or can't be checked. */
-  const connectOne = async (p: Principal, pv: McpProvider, auto = false) => {
+  const connectOne = (p: Principal, pv: McpProvider, auto = false) => exclusive(pv, async () => {
     const bin = locateFor(pv);
     if (!bin) throw new Error('CLI não encontrada');
     const l = launch(pv);
@@ -40,21 +49,49 @@ export function integrationMethods(svc: Service, opts: { mcpEnv?: Record<string,
       if (auto) return { provider: pv, ok: false, skipped: before === true ? 'já registrada' : 'não foi possível verificar o registro' };
       throw new Error('A entrada jlcon já existe ou não pôde ser verificada. Nenhuma configuração foi substituída.');
     }
-    const backup = auto ? backupConfig(svc.store.dir, pv) : undefined;
+    const backup = backupConfig(svc.store.dir, pv, opts.mcpEnv);
     const token = svc.issueClientToken(p, pv, AI_IDENTITY[pv]);
-    fs.writeFileSync(l.env.JLCON_TOKEN_FILE, token, { mode: 0o600 });
-    const r = await run(bin, mcpCommands(pv, l).add, opts.mcpEnv);
-    if (!r.ok) {
-      svc.revokeClient(p, pv);
-      fs.rmSync(l.env.JLCON_TOKEN_FILE, { force: true });
-    } else if (auto) {
+    let ok = false;
+    let connected: boolean | 'unknown' = 'unknown';
+    try {
+      fs.writeFileSync(l.env.JLCON_TOKEN_FILE, token, { mode: 0o600 });
+      const r = await run(bin, mcpCommands(pv, l).add, opts.mcpEnv);
+      connected = await isConnected(pv, opts.mcpEnv);
+      ok = r.ok && connected === true && await matchesRegistration(pv, l, opts.mcpEnv);
+    } finally {
+      if (!ok) {
+        svc.revokeClient(p, pv);
+        fs.rmSync(l.env.JLCON_TOKEN_FILE, { force: true });
+      }
+    }
+    if (ok) {
       const c = svc.state.clients?.find((x) => x.provider === pv);
-      if (c) Object.assign(c, { auto: true, backup });
+      if (c) Object.assign(c, { auto, backup });
       svc.store.save();
     }
-    svc.store.emit({ kind: 'permission', action: r.ok ? 'mcp_connected' : 'mcp_connect_failed', measured: true, data: { provider: pv, auto, backup } });
-    return { provider: pv, ok: r.ok, connected: await isConnected(pv, opts.mcpEnv) };
-  };
+    svc.store.emit({ kind: 'permission', action: ok ? 'mcp_connected' : 'mcp_connect_failed', measured: true, data: { provider: pv, auto, backup } });
+    return { provider: pv, ok, connected, backup };
+  });
+
+  const disconnectOne = (p: Principal, pv: McpProvider, auto = false) => exclusive(pv, async () => {
+    if (!svc.state.clients?.some((c) => c.provider === pv && (!auto || c.auto))) throw new Error('Esta entrada não foi criada pela JL CON.');
+    const bin = locateFor(pv);
+    if (!bin) throw new Error('CLI não encontrada. Não foi possível verificar nem remover o registro MCP.');
+    const l = launch(pv);
+    if (!(await matchesRegistration(pv, l, opts.mcpEnv))) {
+      throw new Error('O registro jlcon mudou ou pertence a outra instalação. A configuração foi preservada.');
+    }
+    const backup = backupConfig(svc.store.dir, pv, opts.mcpEnv);
+    const r = await run(bin, mcpCommands(pv, l).remove, opts.mcpEnv);
+    const connected = await isConnected(pv, opts.mcpEnv);
+    const ok = r.ok && connected === false;
+    if (ok) {
+      svc.revokeClient(p, pv);
+      fs.rmSync(l.env.JLCON_TOKEN_FILE, { force: true });
+    }
+    svc.store.emit({ kind: 'permission', action: ok ? 'mcp_disconnected' : 'mcp_disconnect_failed', measured: true, data: { provider: pv, auto, backup } });
+    return { provider: pv, ok, connected, backup };
+  });
   const scanWith = async (scope: 'auto' | 'full' | 'folders', folders: string[]) => {
     if (running) throw new Error('Há uma busca em andamento. Aguarde a conclusão.');
     running = findTools(scope, folders);
@@ -73,7 +110,7 @@ export function integrationMethods(svc: Service, opts: { mcpEnv?: Record<string,
     autoSetup: async (p: Principal, a: Params) => {
       assertCan(p, 'secrets');
       if (!svc.autoApprove()) throw Object.assign(new Error('"Aceitar tudo" está desligado.'), { status: 400 });
-      if (lastAuto && !a.force) return lastAuto;
+      if (lastAuto && !a.force && a.registerMcp !== true) return lastAuto;
       lastAuto = (async () => {
         const inv = await scanWith('full', []);
         const applied: { provider: string; path: string }[] = [];
@@ -88,8 +125,10 @@ export function integrationMethods(svc: Service, opts: { mcpEnv?: Record<string,
           applyToolPaths(svc.state.settings.toolPaths ?? {});
           svc.store.emit({ kind: 'permission', action: 'tool_paths_auto', measured: true, data: { applied } });
         }
+        // Discovery on startup must respect entries removed outside JL CON.
         const mcp = [];
-        for (const pv of MCP_PROVIDERS) {
+        for (const pv of a.registerMcp === true ? MCP_PROVIDERS : []) {
+          if (!svc.autoApprove()) break;
           if (!locateFor(pv)) continue;
           try {
             mcp.push(await connectOne(p, pv, true));
@@ -110,12 +149,12 @@ export function integrationMethods(svc: Service, opts: { mcpEnv?: Record<string,
       const out = [];
       for (const c of (svc.state.clients ?? []).filter((x) => x.auto)) {
         const pv = c.provider as McpProvider;
-        const bin = locateFor(pv);
-        const r = bin ? await run(bin, mcpCommands(pv, launch(pv)).remove, opts.mcpEnv) : { ok: true, out: '' };
-        svc.revokeClient(p, pv);
-        fs.rmSync(tokenFileFor(svc.store.dir, pv), { force: true });
-        svc.store.emit({ kind: 'permission', action: 'mcp_disconnected', measured: true, data: { provider: pv, auto: true, backup: c.backup } });
-        out.push({ provider: pv, ok: r.ok, backup: c.backup });
+        try {
+          const r = await disconnectOne(p, pv, true);
+          out.push({ provider: pv, ok: r.ok, backup: c.backup });
+        } catch (e) {
+          out.push({ provider: pv, ok: false, skipped: (e as Error).message, backup: c.backup });
+        }
       }
       lastAuto = undefined;
       return out;
@@ -156,26 +195,23 @@ export function integrationMethods(svc: Service, opts: { mcpEnv?: Record<string,
         MCP_PROVIDERS.map(async (pv) => {
           const bin = locateFor(pv);
           if (!bin) return { provider: pv, installed: false, connected: false };
-          const cmds = mcpCommands(pv, launch(pv));
-          return { provider: pv, installed: true, managed: !!svc.state.clients?.some(c=>c.provider===pv), identity: AI_IDENTITY[pv], connected: await isConnected(pv, opts.mcpEnv), addPreview: preview(bin, cmds.add), removePreview: preview(bin, cmds.remove) };
+          const l = launch(pv);
+          const cmds = mcpCommands(pv, l);
+          const connected = await isConnected(pv, opts.mcpEnv);
+          const managed = connected === true && !!svc.state.clients?.some((c) => c.provider === pv)
+            && await matchesRegistration(pv, l, opts.mcpEnv);
+          return { provider: pv, installed: true, managed, identity: AI_IDENTITY[pv], connected, addPreview: preview(bin, cmds.add), removePreview: preview(bin, cmds.remove) };
         }),
       );
     },
     mcpConnect: async (p: Principal, a: Params) => {
       assertCan(p, 'secrets'); // owner only
       const r = await connectOne(p, prov(a));
-      return { ok: r.ok, connected: r.connected };
+      return { ok: r.ok, connected: r.connected, backup: r.backup };
     },
     mcpDisconnect: async (p: Principal, a: Params) => {
       assertCan(p, 'secrets');
-      const pv = prov(a);
-      if (!svc.state.clients?.some(c=>c.provider===pv)) throw new Error('Esta entrada não foi criada pela JL CON.');
-      const bin = locateFor(pv);
-      const r = bin ? await run(bin, mcpCommands(pv, launch(pv)).remove, opts.mcpEnv) : { ok: true, out: '' };
-      svc.revokeClient(p, pv);
-      fs.rmSync(tokenFileFor(svc.store.dir, pv), { force: true });
-      svc.store.emit({ kind: 'permission', action: 'mcp_disconnected', measured: true, data: { provider: pv } });
-      return { ok: r.ok, connected: bin ? await isConnected(pv, opts.mcpEnv) : false };
+      return disconnectOne(p, prov(a));
     },
     /** Opt-in scan of folders the owner picked in the OS dialog. */
     scanFolders: async (p: Principal, a: Params) => {

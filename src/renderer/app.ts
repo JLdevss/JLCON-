@@ -1,3 +1,5 @@
+import { installGlass } from './glass.js';
+import { executorSelection, localRequest } from '../core/manager-input.js';
 import type { AgentProfile, DeskGrant, JlEvent, Mission, Task } from '../core/types.js';
 import type { AgentMetrics } from '../core/service.js';
 import { mountConnections, type VaultBridge } from './connections.js';
@@ -52,6 +54,7 @@ async function act<T>(fn: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
+installGlass();
 // ───────── tabs ─────────
 document.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) =>
   b.addEventListener('click', () => {
@@ -85,11 +88,25 @@ $('#ask').addEventListener('submit', async (e) => {
   e.preventDefault();
   const text = $<HTMLTextAreaElement>('#ask-text').value.trim();
   if (!text) return;
-  if (/^(?:cadê|cade|onde (?:estão|estao|ficam|está|esta)|mostrar|ver|baixar) (?:os |meus |as |minhas )?(?:arquivos|entregas|resultados|downloads)\s*[?!.]*$/i.test(text)) {
-    const box=$('#delivery-summary');
-    renderDeliveries();
-    if(!box.textContent)toast('A missão selecionada ainda não tem arquivos verificados.');
-    else {box.scrollIntoView({block:'nearest'});box.querySelector('button')?.focus();}
+  const selection = executorSelection(text);
+  if (selection) {
+    const selector = $<HTMLSelectElement>('#ask-executor');
+    const option = [...selector.options].find(o => o.value === selection);
+    if (!option || option.disabled) {
+      toast('Executor indisponível. Confira Integrações. Nenhuma missão iniciada.');
+    } else {
+      selector.value = selection;
+      selector.dispatchEvent(new Event('change'));
+      toast('Selecionado para a próxima missão · ' + option.textContent + '. As missões em andamento continuam como estavam.');
+    }
+    $<HTMLTextAreaElement>('#ask-text').value = '';
+    return;
+  }
+  const intent = localRequest(text);
+  if (intent) {
+    if (intent === 'delivery') showDeliveryReport();
+    else toast('Nenhuma missão criada. Use os botões da proposta ou descreva o que deseja fazer.');
+    $<HTMLTextAreaElement>('#ask-text').value = '';
     return;
   }
   const btn = $<HTMLButtonElement>('#ask-send');
@@ -116,6 +133,33 @@ $('#ask-text').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $<HTMLFormElement>('#ask').requestSubmit();
 });
 
+function showDeliveryReport() {
+  const item = progress.find(x => x.mission.id === currentMission);
+  if (!item) { toast('Ainda não há missões para consultar.'); return; }
+  const dialog = $<HTMLDialogElement>('#diff');
+  const box = $('#diff-body');
+  const files = [...new Set(item.tasks.filter(t => t.status === 'done' && t.result?.commit)
+    .flatMap(t => t.result?.files.map(f => f.path) ?? []))];
+  const labels = { done: 'Concluída', failed: 'Falhou', running: 'Em execução', blocked: 'Bloqueada',
+    paused: 'Pausada', cancelled: 'Cancelada', queued: 'Na fila' };
+  box.innerHTML = '<h3>Relatório e arquivos</h3><p class="note">Consulte uma missão anterior sem usar a cota do provedor.</p>' +
+    '<select id="report-mission" aria-label="Missão do relatório">' +
+    [...missions].reverse().map(m => '<option value="' + esc(m.id) + '"' + (m.id === currentMission ? ' selected' : '') + '>' + esc(m.title) + ' · ' + esc(m.id) + '</option>').join('') + '</select>' +
+    (files.length ? '<p>' + files.map(esc).join('<br>') + '</p><button id="report-download" class="primary small">Baixar entregas em ZIP</button>' :
+      '<p class="delivery-warning">Nenhum arquivo verificado nesta missão. Não há ZIP para baixar.</p>') +
+    item.tasks.map(t => '<h4>' + esc(t.title) + ' · ' + esc(labels[t.status] ?? t.status) + '</h4>' +
+      (t.error ? '<p class="minus">' + esc(t.error) + '</p>' : '') +
+      (t.result?.summary ? '<p>' + esc(t.result.summary) + '</p>' : '')).join('');
+  $<HTMLSelectElement>('#report-mission').onchange = (e) => {
+    currentMission = (e.target as HTMLSelectElement).value;
+    renderMissionBar(); renderDeliveries(); showDeliveryReport(); void refresh();
+  };
+  box.querySelector<HTMLButtonElement>('#report-download')?.addEventListener('click', () => {
+    dialog.close(); renderDeliveries(); document.querySelector<HTMLButtonElement>('#download-zip')?.click();
+  });
+  if (!dialog.open) dialog.showModal();
+}
+
 let lastDelivery = '';
 function renderDeliveries() {
   const item = progress.find(x=>x.mission.id===currentMission);
@@ -127,11 +171,14 @@ function renderDeliveries() {
   lastDelivery=key;
   box.replaceChildren();
   if(!item) return;
+  const report = document.createElement("button");
+  report.className="small"; report.textContent="Ver relatório"; report.onclick=showDeliveryReport;
   const final = ['done','failed','cancelled'].includes(item.mission.status);
   if (!names.length) {
     if(final) {
       box.innerHTML='<div class="delivery-warning"><b>Nenhum arquivo entregue</b><br>Esta missão terminou sem alterações verificadas no Git. Confira o resumo de cada tarefa em “Quem faz o quê”.</div>';
     }
+    if(final) box.append(report);
     return;
   }
   const title = document.createElement('strong');
@@ -150,7 +197,7 @@ function renderDeliveries() {
       setTimeout(()=>URL.revokeObjectURL(href),60000);
     }catch(e){toast((e as Error).message);}finally{download.disabled=false;}
   };
-  box.append(title,ul,download);
+  box.append(title,ul,download,report);
 }
 async function renderManager() {
   renderDeliveries();
@@ -161,7 +208,7 @@ async function renderManager() {
     const box = $('#chat');
     box.innerHTML = chat.length
       ? chat.map((m) => `<div class="msg ${m.from} ${/SIMULAD|SEM IA|sem IA/.test(m.text) ? 'sim' : ''}"><div class="who">${esc(m.author)} · ${new Date(m.ts).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</div>${esc(m.text)}</div>`).join('')
-      : '<p class="note">Nenhuma conversa ainda. Escreva a missão abaixo.</p>';
+      : '<p class="note empty-chat">Escreva sua primeira missão para começar.</p>';
     box.scrollTop = box.scrollHeight;
   }
   const props = (await rpc<typeof pendingProps>('proposals', { missionId: currentMission || undefined })).filter((p) => p.status === 'pending');
@@ -380,7 +427,7 @@ function markView(v: HqView) {
   const key = v.mode === 'overview' ? 'overview' : v.floor;
   document.querySelectorAll<HTMLButtonElement>('.floor-nav button').forEach((b) => b.classList.toggle('on', b.dataset.view === key));
 }
-/** Tabs follow the building: "Prédio — todos os andares", T, 01, 02, …, D. Rebuilt only when the floors change. */
+/** Tabs follow the building: "Visão geral", T, 01, 02, …, D. Rebuilt only when the floors change. */
 function renderFloorNav() {
   const sig = JSON.stringify(plan.floors.map((f) => [f.key, f.short, f.name]));
   if (sig === navSig) return;
@@ -388,7 +435,7 @@ function renderFloorNav() {
   const work = plan.floors.filter((f) => f.kind === 'trabalho');
   const keyOf = (k: string) => (k === 'terreo' ? 'T' : k === 'direcao' ? 'D' : String(work.findIndex((f) => f.key === k) + 1));
   $('#floor-nav').innerHTML =
-    `<button data-view="overview" title="Tecla 0 ou Esc">Prédio — todos os andares</button>` +
+    `<button data-view="overview" title="Tecla 0 ou Esc">Visão geral</button>` +
     [...plan.floors]
       .reverse()
       .map((f) => {
@@ -664,7 +711,7 @@ async function setAcceptAll(on: boolean) {
     'A JL CON passa a aceitar sozinha:',
     '• reatribuir uma tarefa travada para outro agente com o mesmo papel e as mesmas permissões;',
     '• pedidos de controle do desktop, só nas janelas que o próprio agente nomeou e só enquanto a tarefa dele roda;',
-    '• buscar CLIs em todos os discos locais e registrar a JL CON por MCP no Codex, Claude e Gemini (com cópia da configuração antes).',
+    '• buscar CLIs em todos os discos locais. O registro MCP exige uma confirmação separada em Integrações.',
     '',
     'Continua proibido: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre e um agente ampliar as próprias permissões.',
     'Você desliga com um clique, e desligar revoga o controle de janelas concedido automaticamente.',

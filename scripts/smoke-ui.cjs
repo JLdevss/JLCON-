@@ -34,11 +34,23 @@ async function until(fn, timeout = 15000) {
   } while (Date.now() < end);
   return false;
 }
+// A hidden window can lose its compositor surface for a frame while resizing.
+async function captureFrame() {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+    } catch (error) {
+      if (attempt >= 3 || error.message !== 'UnknownVizError') throw error;
+      win.webContents.invalidate();
+      await wait(250 * (attempt + 1));
+    }
+  }
+}
 async function capture(name) {
   win.webContents.invalidate();
-  await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+  await captureFrame();
   await wait(360);
-  const image = await win.webContents.capturePage(undefined, { stayHidden: true, stayAwake: true });
+  const image = await captureFrame();
   if (image.isEmpty()) throw new Error('Captura vazia em ' + name);
   fs.writeFileSync(path.join(out, name + '.png'), image.toPNG());
   report.screenshots.push({ file: name + '.png', ...image.getSize() });
@@ -134,7 +146,7 @@ async function main() {
   d = await startDaemon({ home, web: { dir: dist }, allowSimulated: true });
   win = new BrowserWindow({ show: false, width: 1366, height: 850, useContentSize: true,
     webPreferences: { partition: 'jlcon-test-' + randomUUID(), sandbox: true, nodeIntegration: false,
-      contextIsolation: true, backgroundThrottling: false, webgl: false, offscreen:true } });
+      contextIsolation: true, backgroundThrottling: false, webgl: process.env.JLCON_GLASS_TEST === '1', offscreen:true } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.session.setPermissionRequestHandler((_wc, _type, callback) => callback(false));
   const origin = new URL(d.url).origin;
@@ -161,6 +173,30 @@ async function main() {
   check('Busca inicial concluída', detected && !/Rever integrações/i.test(report.integrations.status));
   check('Provedores no painel', ['codex-cli', 'claude-code', 'gemini-cli', 'grok-build', 'hermes'].every((id) => report.integrations.tools.includes(id)));
   check('Caminhos encontrados', report.integrations.paths > 0);
+  if(process.env.JLCON_GLASS_TEST==='1'){
+    const glass=await until(()=>evaluate(()=>document.documentElement.dataset.optics==='webgl' && !!document.querySelector('#hq canvas')),10000);
+    check('WebGL2 em duas superfícies independentes',glass);
+    const pixels = () => evaluate(() => {
+      const c=document.querySelector('#optics'),gl=c.getContext('webgl2');
+      if(!gl)return [];
+      const p=new Uint8Array(4*120*58);
+      gl.readPixels(15,c.height-64,120,58,gl.RGBA,gl.UNSIGNED_BYTE,p);
+      return [p.reduce((a,b)=>a+b,0),gl.getError()];
+    });
+    const before=await pixels();
+    await evaluate(()=>document.body.dispatchEvent(new PointerEvent('pointermove',{clientX:30,clientY:20,bubbles:true})));
+    await wait(330);
+    const after=await pixels();
+    check('Reflexos acompanham o ponteiro',before[0]!==after[0]&&after[1]===0);
+    await capture('sede');
+    await click('#glass-mode');
+    check('Modo opaco oculta o fundo',await evaluate(()=>getComputedStyle(document.querySelector('#optics')).display==='none'&&document.querySelector('#glass-mode').getAttribute('aria-pressed')==='false'));
+    await capture('opaco');
+    await click('#glass-mode');
+    await click('[data-tab="events"]');
+    await capture('eventos');
+    await click('[data-tab="building"]');
+  }
   await click('#auto-status');
   await capture('integracoes');
   await evaluate(() => document.querySelector('#i-found')?.scrollIntoView({ block: 'center' }));
@@ -168,13 +204,24 @@ async function main() {
   await click('[data-tab="building"]');
   await evaluate(() => window.scrollTo(0, 0));
   await until(() => ['done', 'failed'].includes(mission.status), 90000);
-  report.mission = { status: mission.status, id: mission.id, tasks: tasks.map((t) => ({ id: t.id, status: t.status, files: t.result?.files.length })) };
+  report.mission = { status: mission.status, id: mission.id, tasks: tasks.map((t) => ({ id: t.id, status: t.status, error: t.error, files: t.result?.files.length })) };
   check('Missão de formulário simulada concluída', mission.status === 'done' && tasks.length >= 5 &&
     tasks.every((t) => t.status === 'done') && d.svc.state.sessions.every((s) => s.simulated));
   if (!await until(() => evaluate(() => !!document.querySelector('#side-tasks [data-diff]') && !!document.querySelector('#floors .tables')))) {
     throw new Error('A missão não apareceu nas tabelas com entregas.');
   }
   await capture('gerente');
+  const baseline = { missions:d.svc.state.missions.length, sessions:d.svc.state.sessions.length };
+  const reportVisible = await evaluate(() => {
+    const field=document.querySelector('#ask-text');
+    field.value='Onde tá o relatório e os arquivos?';
+    document.querySelector('#ask').requestSubmit();
+    const dialog=document.querySelector('#diff');
+    const ok=dialog.open && !!dialog.querySelector('#report-mission') && !!dialog.querySelector('#report-download');
+    if (dialog.open) dialog.close();
+    return ok;
+  });
+  check('Consulta de relatório sem nova missão',reportVisible && baseline.missions===d.svc.state.missions.length && baseline.sessions===d.svc.state.sessions.length);
   const zipFile=path.join(run,'entregas.zip');
   const download = new Promise(resolve=>{
     const timeout=setTimeout(()=>resolve(false),12000);

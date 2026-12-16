@@ -636,7 +636,7 @@ function battens(parent: THREE.Group, width: number, height: number, x: number, 
 }
 
 const STEEL = '#374650';
-const ACCENT = '#b8e94b', GLOW = { emissive: ACCENT, ei: 0.32 };
+const ACCENT = '#55e6df', GLOW = { emissive: '#5be0e9', ei: 0.32 };
 
 // Local +Z points into the room. Leave solid bays for the whiteboards, signs and bookcases.
 function facade(width: number, bays: [number, number][]) {
@@ -775,6 +775,7 @@ function reception(g: THREE.Group) {
 
 
 export class HQ {
+  private readonly reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   readonly renderer: THREE.WebGLRenderer;
   /** Ambient occlusion pipeline: soft contact shadows in corners, under furniture and between bodies. */
   private composer?: EffectComposer;
@@ -811,7 +812,7 @@ export class HQ {
   }
 
   constructor(private host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -834,8 +835,8 @@ export class HQ {
     this.renderer.domElement.tabIndex = 0;
     this.renderer.domElement.setAttribute('aria-label', 'Sede 3D da JL CON. Um andar por projeto: teclas 1 a 9 escolhem o andar, T o térreo, D a Direção; 0 ou Esc volta à visão geral.');
 
-    this.scene.background = new THREE.Color('#0d1016');
-    this.scene.fog = new THREE.Fog('#0d1016', 70, 150);
+    this.renderer.setClearColor(0x061824, 0);
+    this.scene.fog = new THREE.Fog('#133e50', 70, 150);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
@@ -886,18 +887,9 @@ export class HQ {
 
   private ground() {
     const plaza = new THREE.Group();
-    // Fade the plaza into the UI backdrop without a distant hard horizon.
-    const ground = mesh(geo('site', () => new THREE.PlaneGeometry(96, 96)), new THREE.MeshBasicMaterial({
-      toneMapped: false,
-      map: canvasTex(256, 256, ctx => {
-        const sky = ctx.createRadialGradient(128, 128, 12, 128, 128, 127);
-        sky.addColorStop(0, '#283740');
-        sky.addColorStop(0.52, '#151c26');
-        sky.addColorStop(1, '#0d1016');
-        ctx.fillStyle = sky;
-        ctx.fillRect(0, 0, 256, 256);
-      }),
-    }), 0, -0.36, 0, false);
+    // Transparent canvas: only the shadows land on the backdrop.
+    const ground = mesh(new THREE.CircleGeometry(24, 64), new THREE.ShadowMaterial({ opacity: .33, transparent: true }), 0, -0.32, 0, false);
+    ground.receiveShadow = true;
     ground.rotation.x = -Math.PI / 2;
     this.scene.add(ground);
     // Slate paving, a shallow entry stoop and a planted border around the cutaway.
@@ -996,7 +988,8 @@ export class HQ {
     g.position.y = f.level * H;
     g.userData.baseY = g.position.y;
     g.userData.floor = f.key;
-    const { rearWall, leftWall } = storeyShell(g, f.kind, TINTS[idx % TINTS.length]);
+    const tint = f.kind === 'terreo' ? '#9fbfae' : f.kind === 'direcao' ? '#cfae84' : TINTS[idx % TINTS.length];
+    const { rearWall, leftWall } = storeyShell(g, f.kind, tint);
     // floor sign on the back wall: number + project (or AI) name
     const { group: plaque, face: sign } = makePlate(4.6, 0.9, 'floor');
     plaque.position.set(9.35, H - 1.64, -D / 2 + 0.43);
@@ -1286,8 +1279,8 @@ export class HQ {
   private overviewPose() {
     const top = Math.max(3, this.levels) * H;
     const k = Math.pow(Math.max(1, top / (3 * H)), 0.85);
-    const t = new THREE.Vector3(1.5, top * 0.38, 1.5);
-    return { p: t.clone().add(new THREE.Vector3(18.5 * k, 8.2 * k, 25.5 * k)), t };
+    const t = new THREE.Vector3(1.5, top * 0.33, 1.5);
+    return { p: t.clone().add(new THREE.Vector3(20.5 * k, 10.1 * k, 30.5 * k)), t };
   }
   private floorPose(key: string) {
     const y = (this.storeys.get(key)?.def.level ?? 0) * H;
@@ -1425,9 +1418,14 @@ export class HQ {
     if (this.running) return;
     this.running = true;
     this.clock.getDelta();
+    let lastFrame = -Infinity;
     const loop = () => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
+      // No GPU submissions while another panel is open. Keep orbit controls responsive.
+      const time = performance.now();
+      if (!this.host.getClientRects().length || time - lastFrame < (this.reducedMotion.matches ? 49 : 31)) return;
+      lastFrame = time;
       this.frame();
     };
     loop();
@@ -1440,7 +1438,7 @@ export class HQ {
   private frame() {
     const elapsed = this.clock.getDelta();
     const dt = Math.min(0.05, elapsed);
-    const t = this.clock.elapsedTime;
+    const t = this.reducedMotion.matches ? 0 : this.clock.elapsedTime;
     const now = performance.now();
     if (this.tween) {
       const k = Math.min(1, (now - this.tween.start) / this.tween.dur);

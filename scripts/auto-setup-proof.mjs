@@ -26,7 +26,7 @@ try {
   await call('autoSetup').then(() => check('recusa com Aceitar tudo desligado', false), (e) => check('recusa com Aceitar tudo desligado', /desligado/.test(e.message)));
   await call('setAutoApprove', { enabled: true });
   const t0 = Date.now();
-  const r = await call('autoSetup');
+  const r = await call('autoSetup', { registerMcp: true });
   check('busca em todos os discos', r.scannedDirs > 1000, `${r.scannedDirs} pastas em ${Math.round((Date.now() - t0) / 1000)} s${r.truncated ? ' (limite de tempo)' : ''}, ${r.found} instalações`);
   for (const m of r.mcp) console.log(`     MCP ${m.provider}: ${m.ok ? 'conectada' : m.skipped ?? 'falhou'}`);
   const ok = r.mcp.filter((m) => m.ok).map((m) => m.provider);

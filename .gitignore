@@ -4,3 +4,13 @@ out/
 *.log
 .jlcon-test/
 release/
+.jlcon/
+.env
+.env.*
+!.env.example
+*.token
+vault.json
+daemon.json
+*.pem
+*.pfx
+vendor/

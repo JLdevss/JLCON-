@@ -16,14 +16,28 @@ export interface Conn {
  */
 export function resolveConn(client: string): Conn {
   const env = process.env;
-  if (env.JLCON_URL && env.JLCON_TOKEN_FILE) return { url: env.JLCON_URL, token: fs.readFileSync(env.JLCON_TOKEN_FILE, 'utf8').trim(), client: env.JLCON_CLIENT || client };
-  if (env.JLCON_URL && env.JLCON_TOKEN) return { url: env.JLCON_URL, token: env.JLCON_TOKEN, client: env.JLCON_CLIENT || client };
+  const identity = env.JLCON_CLIENT || client;
+  const readToken = (file: string) => {
+    try {
+      const token = fs.readFileSync(file, 'utf8').trim();
+      if (token) return token;
+    } catch { /* Never substitute the operator if this identity was removed. */ }
+    throw new Error('Credencial da JL CON indisponível. Reconecte esta CLI no painel de integrações.');
+  };
+  if (env.JLCON_URL) {
+    const token = env.JLCON_TOKEN_FILE ? readToken(env.JLCON_TOKEN_FILE) : env.JLCON_TOKEN;
+    if (!token) throw new Error('Falta a credencial para o endereço configurado da JL CON.');
+    return { url: env.JLCON_URL, token, client: identity };
+  }
   const info = path.join(jlconHome(), 'daemon.json');
-  if (!fs.existsSync(info)) throw new Error('JL CON não está rodando. Abra o app ou rode "jlcon daemon".');
-  const d = JSON.parse(fs.readFileSync(info, 'utf8'));
-  // 4. A CLI connected via "Conectar MCP": its own identity token file + the running daemon's URL (port changes).
-  if (env.JLCON_TOKEN_FILE) return { url: d.url, token: fs.readFileSync(env.JLCON_TOKEN_FILE, 'utf8').trim(), client: env.JLCON_CLIENT || client };
-  return { url: d.url, token: d.token, client: env.JLCON_CLIENT || client };
+  let d: { url: string; token: string };
+  try {
+    d = JSON.parse(fs.readFileSync(info, 'utf8'));
+    if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(d.url) || typeof d.token !== 'string' || !d.token) throw new Error();
+  } catch {
+    throw new Error('Motor da JL CON indisponível. Abra o aplicativo e tente de novo.');
+  }
+  return { url: d.url, token: env.JLCON_TOKEN_FILE ? readToken(env.JLCON_TOKEN_FILE) : d.token, client: identity };
 }
 
 export async function call<T = unknown>(conn: Conn, method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -31,6 +45,9 @@ export async function call<T = unknown>(conn: Conn, method: string, params: Reco
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${conn.token}`, 'x-jlcon-client': conn.client },
     body: JSON.stringify({ method, params }),
+    redirect: 'error',
+  }).catch(() => {
+    throw new Error('Conexão com a JL CON interrompida. Abra o aplicativo e confira o estado da missão antes de repetir a ação.');
   });
   const j = (await r.json()) as { result?: T; error?: string };
   if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
