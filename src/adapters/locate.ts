@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 // Fixed OS metadata queries only. No argument comes from a folder name, a mission or a discovered program.
 const SYSTEM_QUERIES = {
@@ -233,10 +234,34 @@ export function locateClaude(): Resolved | undefined {
   return bundled ? direct(bundled, 'Claude desktop bundle') : undefined;
 }
 
+/**
+ * Folders that may hold the Deskcrew copy shipped with JL CON (vendor/deskcrew, filled at build time by
+ * scripts/vendor-deskcrew.mjs). Relative to the running bundle (dist/*.mjs → ../vendor) and to the
+ * source tree (src/adapters → ../../vendor), plus the installed app folder when Electron provides it.
+ */
+export function bundledDeskcrewDirs(): string[] {
+  const dirs: string[] = [];
+  try {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    dirs.push(path.join(here, '..', 'vendor', 'deskcrew'), path.join(here, '..', '..', 'vendor', 'deskcrew'));
+  } catch { /* CommonJS bundle: import.meta.url is not available */ }
+  const res = (process as { resourcesPath?: string }).resourcesPath;
+  if (res) dirs.push(path.join(res, 'app', 'vendor', 'deskcrew'));
+  return [...new Set(dirs.map((d) => path.resolve(d)))];
+}
+/** First regular deskcrew executable in the given folders. Only checks that the file exists. */
+export function findBundledDeskcrew(dirs: string[] = bundledDeskcrewDirs()): string | undefined {
+  const exe = process.platform === 'win32' ? 'deskcrew.exe' : 'deskcrew';
+  return dirs.map((d) => path.join(d, exe)).find(regularFile);
+}
+
 export function locateDeskcrew(): Resolved | undefined {
   if (process.env.JLCON_DESKCREW_PATH) return direct(process.env.JLCON_DESKCREW_PATH, 'JLCON_DESKCREW_PATH');
+  // The copy installed with JL CON comes first: the adapter was checked against exactly that version.
+  const bundled = findBundledDeskcrew();
+  if (bundled) return direct(bundled, 'incluído na JL CON');
   const p = onPath('deskcrew');
-  return p ? direct(p, 'PATH') : undefined;
+  return p && !/\.(cmd|bat|ps1)$/i.test(p) ? direct(p, 'PATH') : undefined;
 }
 
 export function locateSimple(name: string): Resolved | undefined {
