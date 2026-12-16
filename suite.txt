@@ -1,0 +1,22 @@
+
+> jlcon@0.1.0 pretest
+> npm run build
+
+
+> jlcon@0.1.0 build
+> node scripts/build.mjs
+
+build ok
+
+> jlcon@0.1.0 test
+> vitest run --no-cache
+
+
+ RUN  v5.1.2 C:/Users/JG DEV/Documents/Codex/2026-12-15/eu-quero-que-voc-leia-toda/work/jlcon
+
+
+ Test Files  14 passed (14)
+      Tests  79 passed (79)
+   Start at  20:28:08
+   Duration  23.72s (tests 95%, transform 3%, import 2%)
+

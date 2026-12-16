@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "chat": [],
+  "proposals": [],
+  "reports": [],
+  "agents": [
+    {
+      "id": "ag_d9af0b8410",
+      "name": "Ana",
+      "role": "Implementação",
+      "description": "Escreve o código do formulário.",
+      "story": "Veio do front-end e não deixa um campo sem validação.",
+      "avatar": "AN",
+      "color": "#ff7a45",
+      "provider": "codex-cli",
+      "tools": [
+        "fs.write",
+        "shell",
+        "jlcon.read"
+      ],
+      "floor": "Laboratório",
+      "createdBy": "mcp:acceptance",
+      "createdAt": "2026-12-15T23:19:13.066Z",
+      "updatedAt": "2026-12-15T23:19:13.077Z"
+    }
+  ],
+  "missions": [
+    {
+      "id": "ms_2eaa48e702",
+      "title": "Formulário de contato local",
+      "goal": "Implementar, revisar, testar e documentar um formulário local. Nenhum envio de dados.",
+      "floor": "Laboratório",
+      "status": "draft",
+      "repoPath": "C:\\Users\\JG DEV\\Documents\\Codex\\2026-12-15\\eu-quero-que-voc-leia-toda\\work\\jlcon-ia-GFvy1A\\workspaces\\ms_2eaa48e702\\repo",
+      "limits": {
+        "maxParallelSessions": 4,
+        "maxTasks": 4,
+        "maxDelegationDepth": 2
+      },
+      "testCommand": [
+        "node",
+        "--test"
+      ],
+      "createdBy": "acceptance",
+      "createdAt": "2026-12-15T23:19:13.031Z",
+      "updatedAt": "2026-12-15T23:19:13.031Z"
+    }
+  ],
+  "tasks": [],
+  "sessions": [],
+  "grants": [],
+  "settings": {
+    "maxGlobalSessions": 8
+  }
+}

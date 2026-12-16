@@ -1,0 +1,128 @@
+{
+  "mission": "ms_9150abc27b",
+  "platform": "win32",
+  "createdVia": "MCP SDK",
+  "assignedVia": "jlcon CLI",
+  "sessions": [
+    {
+      "agent": "Ana",
+      "role": "Implementação",
+      "provider": "codex-cli",
+      "simulated": false,
+      "session": "ss_3625963f16",
+      "providerSession": "01a27c01-42d3-7573-b4cc-79c1bac68279",
+      "pid": 6248,
+      "started": "2026-12-15T23:19:46.925Z",
+      "finished": "2026-12-15T23:20:46.741Z",
+      "ended": "2026-12-15T23:20:48.048Z",
+      "status": "done",
+      "commit": "78aeae371a0db767c5cde77008478884eb9947b7",
+      "files": [
+        {
+          "path": "index.html",
+          "added": 88,
+          "removed": 0
+        },
+        {
+          "path": "src/form.js",
+          "added": 27,
+          "removed": 2
+        }
+      ],
+      "usage": {
+        "input_tokens": 187335,
+        "cached_input_tokens": 168996,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 2025,
+        "reasoning_output_tokens": 222
+      }
+    },
+    {
+      "agent": "Rui",
+      "role": "Revisão",
+      "provider": "codex-cli",
+      "simulated": false,
+      "session": "ss_134061e65d",
+      "providerSession": "01a27c01-42d3-7193-8e03-ae39288a0e1e",
+      "pid": 2356,
+      "started": "2026-12-15T23:19:46.947Z",
+      "finished": "2026-12-15T23:20:30.895Z",
+      "ended": "2026-12-15T23:20:32.209Z",
+      "status": "done",
+      "commit": "dc8aee8189c1162d54b3c694ae42a54df4ff8e33",
+      "files": [
+        {
+          "path": "REVIEW.md",
+          "added": 16,
+          "removed": 0
+        }
+      ],
+      "usage": {
+        "input_tokens": 186102,
+        "cached_input_tokens": 167747,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1158,
+        "reasoning_output_tokens": 0
+      }
+    },
+    {
+      "agent": "Téo",
+      "role": "Testes",
+      "provider": "codex-cli",
+      "simulated": false,
+      "session": "ss_a3395067ce",
+      "providerSession": "01a27c01-42d3-7623-b24b-844e892a5df4",
+      "pid": 19804,
+      "started": "2026-12-15T23:19:46.936Z",
+      "finished": "2026-12-15T23:20:31.141Z",
+      "ended": "2026-12-15T23:20:32.446Z",
+      "status": "done",
+      "commit": "976c8259694263e8e7b98ec693883e1f0ec6c957",
+      "files": [
+        {
+          "path": "test/form.test.js",
+          "added": 65,
+          "removed": 0
+        }
+      ],
+      "usage": {
+        "input_tokens": 157288,
+        "cached_input_tokens": 136670,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1196,
+        "reasoning_output_tokens": 61
+      }
+    },
+    {
+      "agent": "Dora",
+      "role": "Documentação",
+      "provider": "codex-cli",
+      "simulated": false,
+      "session": "ss_a996af0bb5",
+      "providerSession": "01a27c01-42d3-7422-9abb-e68cfaf98277",
+      "pid": 15680,
+      "started": "2026-12-15T23:19:46.961Z",
+      "finished": "2026-12-15T23:20:31.138Z",
+      "ended": "2026-12-15T23:20:32.522Z",
+      "status": "done",
+      "commit": "d4b0e230632ce734e3aecc54963bdae087889e3d",
+      "files": [
+        {
+          "path": "docs/FORMULARIO.md",
+          "added": 37,
+          "removed": 0
+        }
+      ],
+      "usage": {
+        "input_tokens": 153782,
+        "cached_input_tokens": 136252,
+        "cache_write_input_tokens": 0,
+        "output_tokens": 1056,
+        "reasoning_output_tokens": 51
+      }
+    }
+  ],
+  "commonMs": 43934,
+  "passed": true,
+  "tests": 16
+}

@@ -1,0 +1,367 @@
+{
+  "at": "2026-12-15T23:29:24.299Z",
+  "platform": "win32",
+  "electron": "45.7.0",
+  "provider": "simulated",
+  "mode": "web local, sem IA",
+  "checks": [
+    {
+      "name": "Busca inicial concluída",
+      "pass": true
+    },
+    {
+      "name": "Provedores no painel",
+      "pass": true
+    },
+    {
+      "name": "Caminhos encontrados",
+      "pass": true
+    },
+    {
+      "name": "Missão de formulário simulada concluída",
+      "pass": true
+    },
+    {
+      "name": "1366x850 dimensões",
+      "pass": true
+    },
+    {
+      "name": "1366x850 tables regiões acessíveis",
+      "pass": true
+    },
+    {
+      "name": "1366x850 tables última coluna e posição após atualização e troca de aba",
+      "pass": true
+    },
+    {
+      "name": "1366x850 tasks regiões acessíveis",
+      "pass": true
+    },
+    {
+      "name": "1366x850 tasks última coluna e posição após atualização e troca de aba",
+      "pass": true
+    },
+    {
+      "name": "1366x850 um clique em Diff abre um único diálogo com alterações reais",
+      "pass": false
+    },
+    {
+      "name": "950x740 dimensões",
+      "pass": true
+    },
+    {
+      "name": "950x740 tables regiões acessíveis",
+      "pass": true
+    },
+    {
+      "name": "950x740 tables última coluna e posição após atualização e troca de aba",
+      "pass": true
+    },
+    {
+      "name": "950x740 tasks regiões acessíveis",
+      "pass": true
+    },
+    {
+      "name": "950x740 tasks última coluna e posição após atualização e troca de aba",
+      "pass": true
+    },
+    {
+      "name": "950x740 um clique em Diff abre um único diálogo com alterações reais",
+      "pass": false
+    },
+    {
+      "name": "Rolagem exercitada com conteúdo excedente",
+      "pass": true
+    },
+    {
+      "name": "Janela oculta",
+      "pass": true
+    }
+  ],
+  "viewports": [
+    {
+      "size": "1366x850",
+      "viewport": [
+        1366,
+        850
+      ],
+      "tables": {
+        "initial": [
+          {
+            "key": "live:Equipe do Gerente",
+            "client": 383,
+            "width": 516,
+            "max": 133,
+            "overflowX": "auto",
+            "tabIndex": 0,
+            "left": 133
+          },
+          {
+            "key": "deliveries:Equipe do Gerente",
+            "client": 383,
+            "width": 443,
+            "max": 60,
+            "overflowX": "auto",
+            "tabIndex": 0,
+            "left": 60
+          }
+        ],
+        "refreshed": true,
+        "afterRefresh": [
+          {
+            "key": "live:Equipe do Gerente",
+            "left": 133,
+            "rightVisible": true,
+            "insideViewport": true
+          },
+          {
+            "key": "deliveries:Equipe do Gerente",
+            "left": 60,
+            "rightVisible": true,
+            "insideViewport": true
+          }
+        ],
+        "afterSwitch": [
+          {
+            "key": "live:Equipe do Gerente",
+            "left": 133,
+            "rightVisible": true,
+            "insideViewport": true
+          },
+          {
+            "key": "deliveries:Equipe do Gerente",
+            "left": 60,
+            "rightVisible": true,
+            "insideViewport": true
+          }
+        ],
+        "bodyOverflow": 0
+      },
+      "tasks": {
+        "initial": [
+          {
+            "key": "tasks",
+            "client": 383,
+            "width": 859,
+            "max": 476,
+            "overflowX": "auto",
+            "tabIndex": 0,
+            "left": 476
+          }
+        ],
+        "refreshed": true,
+        "afterRefresh": [
+          {
+            "key": "tasks",
+            "left": 476,
+            "rightVisible": true,
+            "insideViewport": true
+          }
+        ],
+        "afterSwitch": [
+          {
+            "key": "tasks",
+            "left": 476,
+            "rightVisible": true,
+            "insideViewport": true
+          }
+        ],
+        "bodyOverflow": 0
+      },
+      "diff": {
+        "shows": 1,
+        "open": 1,
+        "patch": false
+      }
+    },
+    {
+      "size": "950x740",
+      "viewport": [
+        950,
+        740
+      ],
+      "tables": {
+        "initial": [
+          {
+            "key": "live:Equipe do Gerente",
+            "client": 897,
+            "width": 897,
+            "max": 0,
+            "overflowX": "auto",
+            "tabIndex": 0,
+            "left": 0
+          },
+          {
+            "key": "deliveries:Equipe do Gerente",
+            "client": 897,
+            "width": 897,
+            "max": 0,
+            "overflowX": "auto",
+            "tabIndex": 0,
+            "left": 0
+          }
+        ],
+        "refreshed": true,
+        "afterRefresh": [
+          {
+            "key": "live:Equipe do Gerente",
+            "left": 0,
+            "rightVisible": true,
+            "insideViewport": true
+          },
+          {
+            "key": "deliveries:Equipe do Gerente",
+            "left": 0,
+            "rightVisible": true,
+            "insideViewport": true
+          }
+        ],
+        "afterSwitch": [
+          {
+            "key": "live:Equipe do Gerente",
+            "left": 0,
+            "rightVisible": true,
+            "insideViewport": true
+          },
+          {
+            "key": "deliveries:Equipe do Gerente",
+            "left": 0,
+            "rightVisible": true,
+            "insideViewport": true
+          }
+        ],
+        "bodyOverflow": 0
+      },
+      "tasks": {
+        "initial": [
+          {
+            "key": "tasks",
+            "client": 897,
+            "width": 897,
+            "max": 0,
+            "overflowX": "auto",
+            "tabIndex": 0,
+            "left": 0
+          }
+        ],
+        "refreshed": true,
+        "afterRefresh": [
+          {
+            "key": "tasks",
+            "left": 0,
+            "rightVisible": true,
+            "insideViewport": true
+          }
+        ],
+        "afterSwitch": [
+          {
+            "key": "tasks",
+            "left": 0,
+            "rightVisible": true,
+            "insideViewport": true
+          }
+        ],
+        "bodyOverflow": 0
+      },
+      "diff": {
+        "shows": 1,
+        "open": 1,
+        "patch": false
+      }
+    }
+  ],
+  "screenshots": [
+    {
+      "file": "integracoes.png",
+      "width": 1366,
+      "height": 850
+    },
+    {
+      "file": "caminhos.png",
+      "width": 1366,
+      "height": 850
+    },
+    {
+      "file": "gerente.png",
+      "width": 1366,
+      "height": 850
+    },
+    {
+      "file": "1366x850-tables.png",
+      "width": 1366,
+      "height": 850
+    },
+    {
+      "file": "1366x850-tasks.png",
+      "width": 1366,
+      "height": 850
+    },
+    {
+      "file": "1366x850-diff.png",
+      "width": 1366,
+      "height": 850
+    },
+    {
+      "file": "950x740-tables.png",
+      "width": 950,
+      "height": 740
+    },
+    {
+      "file": "950x740-tasks.png",
+      "width": 950,
+      "height": 740
+    },
+    {
+      "file": "950x740-diff.png",
+      "width": 950,
+      "height": 740
+    }
+  ],
+  "integrations": {
+    "status": "4 de 5 CLIs encontradas · 1 com login e versão confirmados  ›",
+    "tools": [
+      "codex-cli",
+      "claude-code",
+      "hermes",
+      "gemini-cli",
+      "grok-build",
+      "git",
+      "deskcrew"
+    ],
+    "scan": "350 pastas examinadas · 0 ignoradas · busca parcial, limite alcançado",
+    "paths": 5,
+    "mode": "2D"
+  },
+  "mission": {
+    "status": "done",
+    "id": "ms_c1758f7e0a",
+    "tasks": [
+      {
+        "id": "tk_765d024b4a",
+        "status": "done",
+        "files": 2
+      },
+      {
+        "id": "tk_b72283f07e",
+        "status": "done",
+        "files": 1
+      },
+      {
+        "id": "tk_55cd6b37fd",
+        "status": "done",
+        "files": 1
+      },
+      {
+        "id": "tk_78475016be",
+        "status": "done",
+        "files": 1
+      },
+      {
+        "id": "tk_e06db0b78f",
+        "status": "done",
+        "files": 0
+      }
+    ]
+  },
+  "pass": false
+}

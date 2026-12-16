@@ -1,0 +1,66 @@
+{
+  "found": [
+    {
+      "provider": "codex-cli",
+      "label": "Codex CLI",
+      "path": "C:\\Program Files\\WindowsApps\\OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe",
+      "kind": "executable",
+      "detectionOnly": false,
+      "usable": true
+    },
+    {
+      "provider": "claude-code",
+      "label": "Claude Code",
+      "path": "C:\\Users\\JG DEV\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\claude-code\\2.1.330\\9424831ad51c\\claude.exe",
+      "kind": "executable",
+      "detectionOnly": false,
+      "usable": true
+    },
+    {
+      "provider": "gemini-cli",
+      "label": "Gemini CLI",
+      "path": "C:\\Users\\JG DEV\\AppData\\Roaming\\npm\\gemini.cmd",
+      "kind": "shim",
+      "detectionOnly": false,
+      "usable": false
+    },
+    {
+      "provider": "gemini-cli",
+      "label": "Gemini CLI",
+      "path": "C:\\Users\\JG DEV\\AppData\\Roaming\\npm\\gemini.ps1",
+      "kind": "shim",
+      "detectionOnly": false,
+      "usable": false
+    },
+    {
+      "provider": "gemini-cli",
+      "label": "Gemini CLI",
+      "path": "C:\\Users\\JG DEV\\AppData\\Roaming\\npm\\node_modules\\@google\\gemini-cli\\bundle\\gemini.js",
+      "kind": "npm",
+      "detectionOnly": false,
+      "usable": true
+    },
+    {
+      "provider": "hermes",
+      "label": "Hermes Agent",
+      "path": "C:\\Users\\JG DEV\\AppData\\Local\\Microsoft\\WindowsApps\\hermes.exe",
+      "kind": "alias",
+      "detectionOnly": false,
+      "usable": false
+    },
+    {
+      "provider": "copilot",
+      "label": "GitHub Copilot CLI",
+      "path": "C:\\Users\\JG DEV\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\copilot-shim\\copilot.exe",
+      "kind": "executable",
+      "detectionOnly": true,
+      "usable": false
+    }
+  ],
+  "scannedDirs": 350,
+  "skippedDirs": 0,
+  "truncated": true,
+  "ms": 315,
+  "scope": "auto",
+  "checkedAt": "2026-12-15T23:22:57.313Z"
+}
