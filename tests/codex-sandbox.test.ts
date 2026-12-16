@@ -14,3 +14,24 @@ describe('codex windows sandbox', () => {
     expect(codexWindowsSandbox('')).toBeUndefined();
   });
 });
+
+describe('codex windows sandbox, real-world config files', () => {
+  it('tolerates CRLF, comments, spaces and quoted keys', () => {
+    expect(codexWindowsSandbox('model = "x"\r\n[windows]\r\nsandbox = "elevated"\r\n')).toBe('elevated');
+    expect(codexWindowsSandbox('[windows]   # sandbox do Codex\nsandbox="unelevated"   # escolhido no app\n')).toBe('unelevated');
+    expect(codexWindowsSandbox('[ windows ]\n  "sandbox" = "elevated"\n')).toBe('elevated');
+    expect(codexWindowsSandbox('\uFEFF[windows]\nsandbox = "Elevated"\n')).toBe('elevated');
+  });
+  it('reads the dotted and inline-table forms', () => {
+    expect(codexWindowsSandbox('windows.sandbox = "unelevated"\n[features]\nx = true\n')).toBe('unelevated');
+    expect(codexWindowsSandbox('windows = { sandbox = "elevated", sandbox_private_desktop = true }\n')).toBe('elevated');
+    expect(codexWindowsSandbox('[windows]\nsandbox = "mxc"\n')).toBe('mxc');
+  });
+  it('does not take a look-alike key or another table', () => {
+    expect(codexWindowsSandbox('[windows]\nsandbox_private_desktop = "elevated"\n')).toBeUndefined();
+    expect(codexWindowsSandbox('[profiles.windows]\nsandbox = "elevated"\n')).toBeUndefined();
+    expect(codexWindowsSandbox('[windows]\n# sandbox = "elevated"\n')).toBeUndefined();
+    expect(codexWindowsSandbox('[windows.extra]\nsandbox = "elevated"\n')).toBeUndefined();
+    expect(codexWindowsSandbox('[windows]\n[other]\nsandbox = "elevated"\n')).toBeUndefined();
+  });
+});

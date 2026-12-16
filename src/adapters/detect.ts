@@ -24,7 +24,7 @@ function finish(s: Omit<IntegrationStatus, 'state'>): IntegrationStatus {
 async function codex(): Promise<IntegrationStatus> {
   const bin = locateCodex();
   const base = { provider: 'codex-cli' as const, label: 'Codex CLI', kind: 'cli' as const, adapterImplemented: true };
-  if (!bin) return finish({ ...base, installed: false, authenticated: false, compatible: false, detail: 'codex não encontrado no PATH' });
+  if (!bin) return finish({ ...base, installed: false, authenticated: false, compatible: false, detail: 'codex não encontrado (procurei no PATH do Windows, npm, pnpm, nvm e Microsoft Store)' });
   const v = await execText(bin.command, [...bin.prefixArgs, '--version']);
   const auth = await execText(bin.command, [...bin.prefixArgs, 'login', 'status']);
   const help = await execText(bin.command, [...bin.prefixArgs, 'exec', '--help']);

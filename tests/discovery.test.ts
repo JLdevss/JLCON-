@@ -46,7 +46,7 @@ describe('local CLI inventory', () => {
     expect(isAllowedToolPath('codex-cli', fixture('untrusted', 'codex.js'))).toBe(false);
     expect(isAllowedToolPath('codex-cli', fixture('untrusted', 'codex.cmd'))).toBe(false);
     expect(process.env.JLCON_CODEX_PATH).toBeUndefined();
-    expect(osQuery).not.toHaveBeenCalled();
+    expect(osQuery.mock.calls.filter((c) => String(c[0]).endsWith('powershell.exe'))).toHaveLength(0);
   });
 
   it('ignores browser data, keys, linked roots and npm package junctions, even when requested directly', () => {
@@ -70,7 +70,7 @@ describe('local CLI inventory', () => {
     expect(scanFolders([path.join(root, 'missing')]).skippedDirs).toBe(1);
     expect(locateHermes()?.path).toBe(hermes);
     expect(locateGrok()?.path).toBe(grok);
-    expect(osQuery).not.toHaveBeenCalled();
+    expect(osQuery.mock.calls.filter((c) => String(c[0]).endsWith('powershell.exe'))).toHaveLength(0);
   });
 
   it.runIf(win)('resolves the Store package without PATH and inventories the Claude bundle, using only mocked OS metadata', () => {
@@ -87,6 +87,6 @@ describe('local CLI inventory', () => {
     expect(fullScanRoots()).toContain(prefix);
     const found = scanFolders(roots.filter((p) => p.startsWith(root))).found;
     expect(found.map((f) => f.path)).toEqual(expect.arrayContaining([codex, claude]));
-    expect(osQuery.mock.calls.every((c) => c[0].endsWith('powershell.exe') && c[2].windowsHide && !c[2].shell)).toBe(true);
+    expect(osQuery.mock.calls.every((c) => /(powershell|reg)\.exe$/.test(c[0]) && c[2].windowsHide && !c[2].shell)).toBe(true);
   });
 });

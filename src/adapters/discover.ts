@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { desktopBundledClaude, fixedWindowsDrives, knownDirs, storeCodex } from './locate.js';
+import { desktopBundledClaude, fixedWindowsDrives, knownDirs, registryPathDirs, storeCodex } from './locate.js';
 
 export interface ToolTarget {
   provider: 'codex-cli' | 'claude-code' | 'gemini-cli' | 'grok-build' | 'hermes';
@@ -116,7 +116,7 @@ function uniqueLocal(roots: (string | undefined)[]) {
   return [...unique.values()];
 }
 function pathEntries(): string[] {
-  return uniqueLocal((process.env.PATH ?? '').split(path.delimiter).map((s) => s.replace(/^"|"$/g, '')))
+  return uniqueLocal([...(process.env.PATH ?? '').split(path.delimiter), ...registryPathDirs()].map((s) => s.replace(/^"|"$/g, '')))
     .filter((p) => path.parse(p).root !== p && key(p) !== key(os.homedir()));
 }
 
@@ -153,6 +153,20 @@ export function fullScanRoots(): string[] {
   const drives = fixedWindowsDrives();
   const fixed = drives.length ? drives : [path.parse(os.homedir()).root];
   return uniqueLocal([...defaultScanRoots(), ...fixed]).filter((d) => fixed.some((drive) => key(d).startsWith(key(drive))));
+}
+
+/**
+ * Broad search with the likely install folders first: a drive-wide walk shares its time budget with
+ * everything else, so the usual places are finished before the drives are walked.
+ */
+export function scanFull(opts: { maxDirs: number; maxMs: number; maxDepth: number }): ScanResult {
+  const started = Date.now();
+  const first = scanFolders(defaultScanRoots(), { maxDirs: Math.min(40_000, opts.maxDirs), maxMs: Math.min(20_000, opts.maxMs), maxDepth: opts.maxDepth });
+  const rest = scanFolders(fullScanRoots(), { maxDirs: opts.maxDirs, maxMs: Math.max(0, opts.maxMs - (Date.now() - started)), maxDepth: opts.maxDepth });
+  const found = new Map(first.found.map((f) => [key(f.path), f]));
+  for (const f of rest.found) if (!found.has(key(f.path))) found.set(key(f.path), f);
+  return { found: [...found.values()], scannedDirs: first.scannedDirs + rest.scannedDirs, skippedDirs: first.skippedDirs + rest.skippedDirs,
+    truncated: first.truncated || rest.truncated, ms: Date.now() - started };
 }
 
 export function scanFolders(roots: string[], opts: { maxDirs?: number; maxMs?: number; maxDepth?: number } = {}): ScanResult {

@@ -2,6 +2,7 @@
 // daemon process (forked here), so the UI never executes tasks itself.
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { vault, VAULT_NAMES } from './vault.js';
+import { callEngine } from './rpc-client.js';
 import { fork, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -85,27 +86,13 @@ async function ensureDaemon() {
 }
 
 async function rpc(method: string, params: unknown) {
-  const call = (c: { url: string; token: string }) =>
-    fetch(c.url + '/api/rpc', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${c.token}`, 'x-jlcon-client': 'ui' },
-      body: JSON.stringify({ method, params }),
-    });
-  let r: Response;
   try {
-    r = await call(await ensureDaemon());
-  } catch {
-    // The engine went away between calls: restart once and retry, else explain instead of "fetch failed".
-    try {
-      conn = undefined;
-      r = await call(await ensureDaemon());
-    } catch (e) {
-      throw new Error(`O motor da JL CON parou e não voltou (${(e as Error).message}). Feche e abra o app; detalhes em ${path.join(home, 'daemon.log')}.`);
-    }
+    return await callEngine({ connect: ensureDaemon, alive: () => !!daemon && daemon.exitCode === null }, method, params);
+  } catch (e) {
+    const msg = (e as Error).message;
+    if (!msg.startsWith('O motor da JL CON não respondeu')) throw e;
+    throw new Error(`${msg} Se continuar, feche e abra o app; detalhes em ${path.join(home, 'daemon.log')}.`);
   }
-  const j = (await r.json()) as { result?: unknown; error?: string };
-  if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
-  return j.result;
 }
 
 app.whenReady().then(async () => {

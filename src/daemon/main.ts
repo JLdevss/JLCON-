@@ -206,23 +206,42 @@ export function otherDaemon(home = jlconHome()): { pid: number; url: string } | 
   }
 }
 
-const other = isMain ? otherDaemon() : undefined;
-if (other) {
-  // Two engines on the same data would overwrite each other's state; refuse instead of corrupting it.
-  const message = `Outra JL CON (janela do app ou modo navegador) já está usando estes dados (processo ${other.pid}). Feche-a antes de abrir outra.`;
-  if (process.send) process.send({ type: 'error', message }, () => process.exit(3));
-  else {
-    console.error(message);
-    process.exit(3);
-  }
-} else if (isMain) {
-  startDaemon({ port: arg('--port') ? Number(arg('--port')) : undefined, ownerTokenFile: arg('--owner-token-file'), secrets: ipcSecrets() }).then((d) => {
-    // When forked by the Electron main process, hand the owner token over IPC (never on disk).
-    if (process.send) process.send({ type: 'ready', url: d.url, ownerToken: d.ownerToken });
-    else console.log(`JL CON daemon em ${d.url} (home: ${jlconHome()})`);
-    const stop = () => d.close().then(() => process.exit(0));
-    process.on('SIGINT', stop);
-    process.on('SIGTERM', stop);
-    process.on('disconnect', stop);
+/**
+ * Windows reuses process ids: after a crash daemon.json can name a pid that now belongs to another program,
+ * which would block the engine forever. Only an engine that answers at its address counts as running.
+ */
+export function engineAnswers(url: string, ms = 3000): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v: boolean) => { if (!done) { done = true; resolve(v); } };
+    try {
+      const req = http.get(new URL('/ui', url), { agent: false, timeout: ms }, (res) => { res.resume(); finish(true); });
+      req.on('timeout', () => { req.destroy(); finish(false); });
+      req.on('error', () => finish(false));
+    } catch { finish(false); }
   });
 }
+
+async function runAsMain() {
+  const claimed = otherDaemon();
+  const other = claimed && (await engineAnswers(claimed.url)) ? claimed : undefined;
+  if (other) {
+    // Two engines on the same data would overwrite each other's state; refuse instead of corrupting it.
+    const message = `Outra JL CON (janela do app ou modo navegador) já está usando estes dados (processo ${other.pid}). Feche-a antes de abrir outra.`;
+    if (process.send) process.send({ type: 'error', message }, () => process.exit(3));
+    else {
+      console.error(message);
+      process.exit(3);
+    }
+    return;
+  }
+  const d = await startDaemon({ port: arg('--port') ? Number(arg('--port')) : undefined, ownerTokenFile: arg('--owner-token-file'), secrets: ipcSecrets() });
+  // When forked by the Electron main process, hand the owner token over IPC (never on disk).
+  if (process.send) process.send({ type: 'ready', url: d.url, ownerToken: d.ownerToken });
+  else console.log(`JL CON daemon em ${d.url} (home: ${jlconHome()})`);
+  const stop = () => d.close().then(() => process.exit(0));
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
+  process.on('disconnect', stop);
+}
+if (isMain) void runAsMain();

@@ -13,7 +13,7 @@ import path from 'node:path';
  */
 export function codexWindowsSandbox(configText?: string): string | undefined {
   const override = process.env.JLCON_CODEX_WINDOWS_SANDBOX;
-  if (configText === undefined && (override === 'elevated' || override === 'unelevated')) return override;
+  if (configText === undefined && override && SANDBOX_MODES.has(override)) return override;
   let text = configText;
   if (text === undefined) {
     try {
@@ -22,9 +22,37 @@ export function codexWindowsSandbox(configText?: string): string | undefined {
       return undefined;
     }
   }
-  const section = /^\[windows\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(text)?.[1] ?? '';
-  const mode = /^\s*sandbox\s*=\s*["'](elevated|unelevated)["']/m.exec(section)?.[1];
-  return mode;
+  return windowsSandboxFromToml(text);
+}
+
+const SANDBOX_MODES = new Set(['elevated', 'unelevated', 'mxc']);
+const bareKey = (k: string) => k.split('.').map((part) => part.trim().replace(/^(["'])(.*)\1$/, '$2')).join('.');
+/**
+ * Minimal TOML reading of the one key Codex uses: `[windows] sandbox = "…"`, also written as
+ * `windows.sandbox = "…"` or `windows = { sandbox = "…" }`. Tolerates CRLF, spaces, quoted keys and comments.
+ */
+function windowsSandboxFromToml(text: string): string | undefined {
+  let table = '';
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line.startsWith('[[')) { table = '\0'; continue; }
+    const header = /^\[([^\]]+)\]\s*(?:#.*)?$/.exec(line);
+    if (header) { table = bareKey(header[1]); continue; }
+    const kv = /^((?:[A-Za-z0-9_-]+|"[^"]*"|'[^']*')(?:\s*\.\s*(?:[A-Za-z0-9_-]+|"[^"]*"|'[^']*'))*)\s*=\s*(.*)$/.exec(line);
+    if (!kv) continue;
+    const full = [table, bareKey(kv[1])].filter(Boolean).join('.');
+    let value = kv[2];
+    if (full === 'windows') {
+      const inner = /^\{(.*)\}\s*(?:#.*)?$/.exec(value)?.[1];
+      const m = inner && /(?:^|,)\s*(?:sandbox|"sandbox"|'sandbox')\s*=\s*("[^"]*"|'[^']*')/.exec(inner);
+      if (!m) continue;
+      value = m[1];
+    } else if (full !== 'windows.sandbox') continue;
+    const mode = /^(["'])\s*([A-Za-z-]+)\s*\1\s*(?:#.*)?$/.exec(value.trim())?.[2]?.toLowerCase();
+    return mode && SANDBOX_MODES.has(mode) ? mode : undefined;
+  }
+  return undefined;
 }
 
 /**

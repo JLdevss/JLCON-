@@ -54,12 +54,47 @@ export function knownDirs(): string[] {
   const win = process.platform === 'win32';
   const local = e.LOCALAPPDATA || path.join(h, 'AppData', 'Local');
   const common = ['.local/bin', '.npm-global/bin', '.bun/bin', '.volta/bin', '.cargo/bin', '.opencode/bin', '.local/share/pnpm'].map((d) => path.join(h, d));
+  const roaming = e.APPDATA || path.join(h, 'AppData', 'Roaming');
+  const programFiles = e.ProgramFiles || 'C:\\Program Files';
   return [...common, ...(win ? [
-    path.join(e.APPDATA || path.join(h, 'AppData', 'Roaming'), 'npm'),
+    ...(e.NPM_CONFIG_PREFIX ? [e.NPM_CONFIG_PREFIX] : []),
+    path.join(roaming, 'npm'),
     path.join(local, 'Programs'), path.join(local, 'Microsoft', 'WinGet', 'Links'),
-    path.join(h, 'scoop', 'shims'), path.join(local, 'pnpm'), path.join(local, 'Volta', 'bin'),
+    path.join(h, 'scoop', 'shims'), path.join(local, 'pnpm'), ...(e.PNPM_HOME ? [e.PNPM_HOME] : []),
+    path.join(local, 'Volta', 'bin'), ...(e.NVM_SYMLINK ? [e.NVM_SYMLINK] : []), path.join(programFiles, 'nodejs'),
     path.join(local, 'Microsoft', 'WindowsApps'),
   ] : ['/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', '/snap/bin'])];
+}
+
+let registryCache: { until: number; dirs: string[] } | undefined;
+/**
+ * The PATH the user sees in a new terminal lives in the registry (HKCU\\Environment + the machine key).
+ * An app opened from a shortcut or started before an install keeps an older copy in process.env, so
+ * a CLI installed later (e.g. `npm i -g @openai/codex`) would be "not on PATH". Fixed query, no input.
+ */
+export function registryPathDirs(): string[] {
+  if (process.platform !== 'win32') return [];
+  if (registryCache && registryCache.until > Date.now()) return registryCache.dirs;
+  const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe');
+  const keys = ['HKCU\\Environment', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment'];
+  const dirs: string[] = [];
+  for (const key of keys) {
+    try {
+      const out = execFileSync(reg, ['query', key, '/v', 'Path'], {
+        windowsHide: true, shell: false, timeout: 3000, maxBuffer: 65536, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8',
+      });
+      dirs.push(...parseRegistryPath(out));
+    } catch { /* key or value missing */ }
+  }
+  registryCache = { until: Date.now() + 60_000, dirs };
+  return dirs;
+}
+/** Parses `reg query ... /v Path` output and expands %VARS% from the current environment. */
+export function parseRegistryPath(out: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const m = /^\s*Path\s+REG_(?:EXPAND_)?SZ\s+(.*)$/im.exec(out);
+  if (!m) return [];
+  const lookup = (name: string) => env[name] ?? Object.entries(env).find(([k]) => k.toLowerCase() === name.toLowerCase())?.[1];
+  return m[1].split(';').map((d) => d.trim().replace(/%([^%]+)%/g, (all, v) => lookup(v) ?? all)).filter((d) => d && !d.includes('%'));
 }
 /** Folders the owner confirmed through "Procurar em mais pastas" (kept in settings, applied at startup). */
 let extraDirs: string[] = [];
@@ -67,14 +102,20 @@ export function setExtraDirs(dirs: string[]) {
   extraDirs = [...new Set(dirs)];
 }
 function searchDirs(): string[] {
-  return [...new Set([...(process.env.PATH || '').split(path.delimiter), ...knownDirs(), ...extraDirs]
+  return [...new Set([...(process.env.PATH || '').split(path.delimiter), ...registryPathDirs(), ...knownDirs(), ...extraDirs]
     .map((s) => s.replace(/^"|"$/g, '')).filter((p) => path.isAbsolute(p) && !p.startsWith('\\\\')))];
 }
 
 export function onPath(name: string): string | undefined {
+  return onPathAll(name)[0];
+}
+
+/** Every match, in PATH order; on Windows .exe before .cmd before .bat. */
+export function onPathAll(name: string): string[] {
   // On Windows only real executable extensions count: an extensionless file next to an npm shim is a
   // POSIX shell script that cannot run here. .exe is preferred over .cmd.
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : [''];
+  const found: string[] = [];
   for (const ext of exts) {
     for (const dir of searchDirs()) {
       if (!dir) continue;
@@ -82,13 +123,13 @@ export function onPath(name: string): string | undefined {
       try {
         // lstat: WindowsApps "app execution aliases" (e.g. hermes.exe) are reparse points stat() cannot follow
         const st = fs.lstatSync(p);
-        if (st.isFile() || st.isSymbolicLink() || (process.platform === 'win32' && dir.toLowerCase().includes('windowsapps'))) return p;
+        if (st.isFile() || st.isSymbolicLink() || (process.platform === 'win32' && dir.toLowerCase().includes('windowsapps'))) found.push(p);
       } catch {
         /* next */
       }
     }
   }
-  return undefined;
+  return found;
 }
 
 /**
@@ -97,7 +138,30 @@ export function onPath(name: string): string | undefined {
  */
 function npmShimToNode(shim: string, pkgBin: string, node = 'node'): Resolved | undefined {
   const js = path.join(path.dirname(shim), 'node_modules', ...pkgBin.split('/'));
-  return fs.existsSync(js) ? direct(js, 'npm package', node) : undefined;
+  if (fs.existsSync(js)) return direct(js, 'npm package', node);
+  // pnpm, nvm-windows and custom npm prefixes write shims whose package is not next to them:
+  // read the script the shim points at (relative to the shim's folder) instead of guessing.
+  const target = shimTarget(shim, pkgBin);
+  return target ? direct(target, 'npm package', node) : undefined;
+}
+
+/** Script a .cmd/.ps1 shim runs, if it is the expected package entry and exists. Only read, never executed. */
+export function shimTarget(shim: string, pkgBin: string): string | undefined {
+  const dir = path.dirname(shim);
+  const want = pkgBin.split('/').join(path.sep).toLowerCase();
+  for (const file of [shim, shim.replace(/\.(cmd|bat|ps1)$/i, '.cmd'), shim.replace(/\.(cmd|bat|ps1)$/i, '.ps1')]) {
+    let text: string;
+    try {
+      if (!fs.lstatSync(file).isFile() || fs.lstatSync(file).size > 65536) continue;
+      text = fs.readFileSync(file, 'utf8');
+    } catch { continue; }
+    // %~dp0\..\x.js (cmd), %dp0%\x.js (npm cmd-shim), $basedir/x.js (ps1)
+    for (const m of text.matchAll(/(?:%~dp0%?|%dp0%|\$basedir)[\\/]*([^"'\s%$]+?\.(?:c?js|mjs))/gi)) {
+      const js = path.resolve(dir, m[1].replace(/[\\/]+/g, path.sep));
+      if (js.toLowerCase().endsWith(want) && regularFile(js)) return js;
+    }
+  }
+  return undefined;
 }
 
 function direct(p: string, via: string, node = 'node'): Resolved {
@@ -110,15 +174,25 @@ export function locateCodex(): Resolved | undefined {
   // The daemon already runs in Node mode, including when Electron is the executable.
   const node = process.execPath;
   if (process.env.JLCON_CODEX_PATH) return direct(process.env.JLCON_CODEX_PATH, 'JLCON_CODEX_PATH', node);
-  const p = onPath('codex');
-  if (p && (/\.(cmd|bat|ps1)$/i.test(p) || process.platform === 'win32')) {
+  const shim = /\.(cmd|bat|ps1)$/i;
+  const store = /[\\/]Microsoft[\\/]WindowsApps[\\/]/i;
+  const all = onPathAll('codex');
+  // 1. a real codex(.exe) outside the WindowsApps alias folder
+  const exe = all.find((p) => !shim.test(p) && !store.test(p));
+  if (exe) {
+    const viaNode = process.platform === 'win32' ? npmShimToNode(exe, '@openai/codex/bin/codex.js', node) : undefined;
+    return viaNode ?? direct(exe, 'PATH');
+  }
+  // 2. the npm/pnpm shim, run as node + codex.js (Node cannot spawn a .cmd without a shell)
+  for (const p of all.filter((p) => shim.test(p))) {
     const viaNode = npmShimToNode(p, '@openai/codex/bin/codex.js', node);
     if (viaNode) return viaNode;
   }
-  if (p && !/\.(cmd|bat|ps1)$/i.test(p) && !/[\\/]Microsoft[\\/]WindowsApps[\\/]/i.test(p)) return direct(p, 'PATH');
+  // 3. the Store package, then the WindowsApps execution alias as a last resort
   const bundled = storeCodex();
   if (bundled) return direct(bundled, 'Microsoft Store · OpenAI.Codex');
-  return p && !/\.(cmd|bat|ps1)$/i.test(p) ? direct(p, 'PATH') : undefined;
+  const alias = all.find((p) => !shim.test(p));
+  return alias ? direct(alias, 'PATH') : undefined;
 }
 
 /** Newest Claude Code binary bundled by the Claude desktop app (Windows), if any. */
