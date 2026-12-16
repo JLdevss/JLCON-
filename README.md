@@ -5,7 +5,7 @@ Microempresa de IA no seu computador: você monta uma equipe de agentes com as *
 com entregas verificáveis (diff Git, testes rodados pela própria JL CON, eventos).
 Cada usuário configura suas próprias contas. A CLI ou a API escolhida pode consumir cota e gerar cobranças.
 
-> **0.1.4 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. A licença do projeto está em decisão. Nenhuma permissão de distribuição de código aberto foi definida nesta versão.
+> **0.1.4 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. Código aberto sob a licença **GNU AGPL-3.0** (veja [Licença](#licença)).
 
 ## Visual e acessibilidade
 
@@ -189,3 +189,19 @@ daemon (processo separado, 127.0.0.1, tokens por papel) ── executa sessões
 O histórico, os relatórios, o cofre, as cópias de trabalho e os registros ficam na pasta .jlcon do usuário. Trate essa pasta como privada. O arquivo daemon.json contém um token de operação local durante a execução. Não publique essa pasta, configurações de CLI, backups, chaves, logs brutos nem capturas com informações de contas. As conexões MCP permitem que clientes iniciem missões. Ative somente as que você deseja usar.
 
 Para testar, execute npm.cmd run typecheck e npm.cmd test. O tour usa npm.cmd run tour. O roteiro de aceitação com quatro sessões reais requer a opção explícita --use-codex e consome cota. O aplicativo não deve ser considerado um ambiente de isolamento para executar código não confiável.
+
+## Licença
+
+Copyright (C) 2026 JL.
+
+A JL CON é software livre sob a **GNU Affero General Public License, versão 3** (somente a versão 3, `AGPL-3.0-only`). O texto completo está em [LICENSE](LICENSE).
+
+- Você pode usar, estudar, modificar e redistribuir a JL CON.
+- Quem distribuir uma versão modificada, ou oferecê-la a outras pessoas pela rede, precisa disponibilizar o código-fonte dessa versão sob a mesma licença.
+- O software vem sem garantia (seções 15 e 16 da licença).
+
+**Licença comercial.** Empresas que queiram incorporar a JL CON sem as obrigações da AGPL podem negociar uma licença comercial com a JL.
+
+**Contribuições.** Para manter a licença comercial possível, contribuições externas só serão aceitas com um termo de cessão de direitos (CLA), que ainda será publicado.
+
+**Componentes de terceiros.** O instalador para Windows inclui o [Deskcrew](https://github.com/acus9345/deskcrew) 0.1.37 (licença MIT), em `vendor/deskcrew`, com a licença original ao lado do executável. As dependências npm mantêm as próprias licenças.

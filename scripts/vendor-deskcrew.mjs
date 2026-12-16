@@ -41,12 +41,14 @@ const got = sha(zip);
 if (got !== ZIP_SHA256) fail(`o zip ${zip} não é o Deskcrew ${VERSION} conferido (sha256 ${got}). Nada foi copiado.`);
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jlcon-deskcrew-'));
+let error;
 try {
   const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
   execFileSync(tar, ['-xf', zip, '-C', tmp, 'deskcrew.exe', 'LICENSE'], { stdio: 'inherit', windowsHide: true, shell: false });
   const exe = path.join(tmp, 'deskcrew.exe');
-  if (sha(exe) !== EXE_SHA256) fail('deskcrew.exe dentro do zip não confere com o hash fixado. Nada foi copiado.');
-  if (!fs.readFileSync(path.join(tmp, 'LICENSE'), 'utf8').startsWith('MIT License')) fail('LICENSE do Deskcrew inesperada. Nada foi copiado.');
+  // throw (not process.exit) so the finally below always removes the unverified extraction
+  if (sha(exe) !== EXE_SHA256) throw new Error('deskcrew.exe dentro do zip não confere com o hash fixado. Nada foi copiado.');
+  if (!fs.readFileSync(path.join(tmp, 'LICENSE'), 'utf8').startsWith('MIT License')) throw new Error('LICENSE do Deskcrew inesperada. Nada foi copiado.');
   // Preserve unrelated local files. The package includes only the three named assets.
   fs.mkdirSync(out, { recursive: true });
   fs.copyFileSync(exe, path.join(out, 'deskcrew.exe'));
@@ -58,6 +60,9 @@ try {
       `A JL CON não roda "deskcrew setup" e não altera a configuração das suas outras IAs.\r\n`,
   );
   console.log(`vendor-deskcrew: Deskcrew ${VERSION} copiado para vendor/deskcrew (sha256 conferido)`);
+} catch (err) {
+  error = err;
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
+if (error) fail(error instanceof Error ? error.message : String(error));
