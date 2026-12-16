@@ -29,11 +29,13 @@ function requestFor(id: ApiId, model: string, key: string, prompt: string) {
       body: { contents: [{ role: 'user', parts: [{ text: prompt }] }] },
     };
   }
-  headers.Authorization = `Bearer ${key}`;
   if (id === 'api-anthropic') {
+    // Anthropic API keys go in x-api-key; Bearer is only for OAuth tokens.
+    headers['x-api-key'] = key;
     headers['anthropic-version'] = '2026-10-21';
     return { url: 'https://api.anthropic.com/v1/messages', headers, body: { model, max_tokens: 4096, messages } };
   }
+  headers.Authorization = `Bearer ${key}`;
   if (id === 'api-deepseek') {
     return { url: 'https://api.deepseek.com/chat/completions', headers, body: { model, messages, stream: false } };
   }

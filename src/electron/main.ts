@@ -55,6 +55,15 @@ function startDaemon(): Promise<{ url: string; token: string }> {
           value = undefined;
         }
         child.send({ type: 'secret', id: m.id, value });
+      } else if (m.type === 'secret-has') {
+        // Answer only yes/no: the key stays decrypted in this process alone.
+        let value = false;
+        try {
+          value = !!(m.name && VAULT_NAMES.has(m.name) && vault.get(m.name));
+        } catch {
+          value = false;
+        }
+        child.send({ type: 'secret', id: m.id, value });
       } else if (m.type === 'ready') {
         ready = true;
         resolve({ url: m.url!, token: m.ownerToken! });

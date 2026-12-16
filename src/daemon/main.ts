@@ -36,20 +36,24 @@ const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src
 export function ipcSecrets(): SecretSource | undefined {
   if (!process.send) return undefined;
   let n = 0;
-  const ask = (name: string) =>
-    new Promise<string | undefined>((resolve) => {
+  const ask = <T>(type: 'secret-get' | 'secret-has', name: string, fallback: T) =>
+    new Promise<T>((resolve) => {
       const id = `s${++n}`;
-      const on = (m: { type?: string; id?: string; value?: string }) => {
+      const on = (m: { type?: string; id?: string; value?: unknown }) => {
         if (m?.type !== 'secret' || m.id !== id) return;
         process.off('message', on);
         clearTimeout(t);
-        resolve(m.value);
+        resolve(m.value as T);
       };
-      const t = setTimeout(() => (process.off('message', on), resolve(undefined)), 5000);
+      const t = setTimeout(() => (process.off('message', on), resolve(fallback)), 5000);
       process.on('message', on);
-      process.send!({ type: 'secret-get', id, name });
+      process.send!({ type, id, name });
     });
-  return { get: ask, has: async (name) => !!(await ask(name)) };
+  return {
+    get: (name) => ask<string | undefined>('secret-get', name, undefined),
+    // Existence checks never bring the decrypted key into this process.
+    has: async (name) => (await ask<unknown>('secret-has', name, false)) === true,
+  };
 }
 
 export async function startDaemon(opts: { home?: string; port?: number; ownerTokenFile?: string; web?: { dir: string }; secrets?: SecretSource; allowSimulated?: boolean } = {}) {
@@ -185,7 +189,11 @@ function readBody(req: http.IncomingMessage): Promise<string> {
     let data = '';
     req.on('data', (c) => {
       data += c;
-      if (data.length > 5_000_000) reject(new Error('body too large'));
+      if (data.length > 5_000_000) {
+        // Stop reading (and buffering) an oversized body instead of growing memory without bound.
+        reject(Object.assign(new Error('body too large'), { status: 413 }));
+        req.destroy();
+      }
     });
     req.on('end', () => resolve(data));
     req.on('error', reject);

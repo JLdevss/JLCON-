@@ -367,11 +367,13 @@ export class Manager {
   propose(t: Task, reason: string): Proposal | undefined {
     if (this.svc.state.proposals.some((x) => x.taskId === t.id && x.status === 'pending')) return;
     const from = this.svc.agent(t.agentId);
-    const role = (t.role as RoleKey) ?? roleOf(from);
+    // A task role written by hand (or by an agent) may not be one of ROLES; fall back to the agent's role.
+    const role: RoleKey | undefined = t.role && Object.hasOwn(ROLES, t.role) ? (t.role as RoleKey) : roleOf(from);
     const req = t.requiredTools ?? [];
     // Same role, already holding every required tool. The manager never edits anyone's tools.
     const previous = this.svc.state.proposals.filter(x=>x.taskId===t.id).map(x=>x.fromAgentId);
-    const excluded = this.svc.state.agents.filter(a => a.provider !== from.provider || a.id === from.id || previous.includes(a.id));
+    // The substitute may not hold any tool the stuck agent lacks, so accepting (even automatically) never widens permissions.
+    const excluded = this.svc.state.agents.filter(a => a.provider !== from.provider || a.id === from.id || previous.includes(a.id) || a.tools.some((tool) => !from.tools.includes(tool)));
     const to = role ? this.pick(role, req, { exclude: new Set(excluded.map(a=>a.id)) }) : undefined;
     const pr: Proposal = { id: newId('pr'), missionId: t.missionId, taskId: t.id, fromAgentId: from.id, toAgentId: to?.id, reason, status: 'pending', createdAt: now() };
     this.svc.state.proposals.push(pr);

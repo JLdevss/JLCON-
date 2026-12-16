@@ -93,7 +93,13 @@ export function runJsonl(
     });
     readline.createInterface({ input: child.stderr! }).on('line', (line) => line.trim() && onText(line.trim(), 'stderr'));
 
-    child.on('error', reject);
+    // A CLI that exits before reading its prompt makes stdin emit EPIPE; without a
+    // listener that error would be unhandled and take the whole daemon down.
+    child.stdin!.on('error', () => {});
+    child.on('error', (err) => {
+      signal.removeEventListener('abort', abort);
+      reject(err);
+    });
     child.on('close', (code) => {
       signal.removeEventListener('abort', abort);
       resolve({ exitCode: code, pid: child.pid });

@@ -102,8 +102,12 @@ describe('session authority', () => {
     await expect(rpc.call(principal, 'requestDesk', { windows: ['A'] })).rejects.toThrow(/desk.request/);
   });
 
-  it('binds delegation to the issuing task and prevents using a foreign agent or an executable script', async () => {
+  it('binds delegation to the issuing task and prevents using a foreign agent, a wider-tool agent or an executable script', async () => {
     const args = { agentId: peer, title: 'QA', prompt: 'test', parentTaskId: hiddenTask };
+    // Bia starts with shell and fs.write, which Ana lacks: delegating would widen Ana's permissions.
+    await expect(rpc.call(principal, 'assignTask', args)).rejects.toMatchObject({ status: 403 });
+    svc.updateAgent(owner, peer, { tools: ['jlcon.read'] });
+    await expect(rpc.call(principal, 'assignTask', { ...args, requiredTools: ['shell'] })).rejects.toMatchObject({ status: 403 });
     expect(await rpc.call(principal, 'assignTask', args)).toMatchObject({ parentTaskId: task, missionId: mission, depth: 1 });
     await expect(rpc.call(principal, 'assignTask', { ...args, agentId: outsider })).rejects.toMatchObject({ status: 403 });
     await expect(rpc.call(principal, 'assignTask', { ...args, script: [] })).rejects.toMatchObject({ status: 403 });
