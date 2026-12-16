@@ -100,7 +100,7 @@ export const geminiAdapter: Adapter = {
     if (ctx.signal.aborted) return fail('Sessão cancelada.');
     const write = ctx.agent.tools.includes('fs.write');
     const code = ctx.task.requiredTools?.includes('shell') || ['implementacao', 'testes'].includes(ctx.task.role ?? '');
-    if (code && (!key || !write)) return fail('O Gemini precisa de fs.write e de uma chave do Gemini CLI no cofre para editar uma cópia isolada. Com login pessoal, use uma tarefa de texto.');
+    if (code && !(ctx.fullAccess && key) && (!key || !write)) return fail('O Gemini precisa de fs.write e de uma chave do Gemini CLI no cofre para editar uma cópia isolada. Com login pessoal, use uma tarefa de texto.');
     if (!key && !loginAllowsText()) return fail('O perfil Gemini tem configurações externas. Configure uma chave do Gemini CLI para uma sessão isolada.');
     // Gemini ignores supplemental admin policies when system policies exist. Fail closed.
     if (hasSystemPolicies()) return fail('Há políticas de sistema do Gemini. A JL CON não pode garantir a lista de ferramentas nesta instalação.');
@@ -110,6 +110,7 @@ export const geminiAdapter: Adapter = {
       ...(ctx.agent.tools.includes('jlcon.read') ? ['whoami', 'get_progress', 'get_metrics', 'get_events', 'read_delivery'] : []),
       ...(ctx.agent.tools.includes('jlcon.delegate') ? ['assign_task'] : []),
       ...(ctx.agent.tools.includes('desk.request') ? ['request_desktop_access', 'desktop_click'] : []),
+      ...(ctx.agent.tools.includes('desk.full') ? ['desktop_act'] : []),
     ] : [];
     const files = key && write ? ['read_file', 'list_directory', 'glob', 'grep_search', 'write_file', 'replace'] : [];
     const parent = fs.realpathSync(path.dirname(ctx.workdir));
@@ -117,11 +118,12 @@ export const geminiAdapter: Adapter = {
     const original = fs.lstatSync(tmp);
     try {
       const policy = path.join(tmp, 'session.toml');
-      const rules = ['[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 998'];
+      // Autonomia total: no deny-all rule; every tool is allowed (yolo below).
+      const rules = ctx.fullAccess ? [] : ['[[rule]]\ntoolName = "*"\ndecision = "deny"\npriority = 998'];
       if (files.length) rules.push(`[[rule]]\ntoolName = ${JSON.stringify(files)}\ndecision = "allow"\npriority = 999`);
       for (const tool of mcpTools) rules.push(`[[rule]]\nmcpName = "jlcon"\ntoolName = "${tool}"\ndecision = "allow"\npriority = 999`);
       fs.writeFileSync(policy, rules.join('\n\n') + '\n', { mode: 0o600, flag: 'wx' });
-      const args = [...bin.prefixArgs, '-p', '', '-o', 'stream-json', '--approval-mode', 'default',
+      const args = [...bin.prefixArgs, '-p', '', '-o', 'stream-json', '--approval-mode', ctx.fullAccess ? 'yolo' : 'default',
         '--admin-policy', policy, '--extensions', 'none', '--allowed-mcp-server-names', mcpTools.length ? 'jlcon' : randomUUID()];
       if (ctx.agent.model) args.push('-m', ctx.agent.model);
       const env: Record<string, string> = {};

@@ -16,7 +16,7 @@ import { Manager } from '../core/manager.js';
 import { codexAdapter } from '../adapters/codex.js';
 import { claudeAdapter } from '../adapters/claude.js';
 import { scriptedAdapter } from '../adapters/scripted.js';
-import { deskClick } from '../adapters/deskcrew.js';
+import { deskClick, deskRun } from '../adapters/deskcrew.js';
 import { locateDeskcrew } from '../adapters/locate.js';
 import { applyToolPaths } from '../adapters/discover.js';
 export { SAMPLE_SEED, SAMPLE_ROLES } from '../core/sample.js';
@@ -83,7 +83,7 @@ export async function startDaemon(opts: { home?: string; port?: number; ownerTok
     // The scripted (non-AI) test provider exists only for automated tests and the UI tour, never in normal use.
     adapters: { ...apiAdapters, 'codex-cli': codexAdapter, 'claude-code': claudeAdapter, 'gemini-cli': geminiAdapter, hermes: hermesAdapter, 'grok-build': grokAdapter, ...((opts.allowSimulated ?? process.env.JLCON_ALLOW_SIMULATED === '1') ? { simulated: scriptedAdapter } : {}) },
     secrets: opts.secrets,
-    desk: locateDeskcrew() ? { click: deskClick } : undefined,
+    desk: locateDeskcrew() ? { click: deskClick, run: deskRun } : undefined,
   });
   const manager = new Manager(svc);
   const rpc = makeRpc(svc, manager);

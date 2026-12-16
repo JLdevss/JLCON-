@@ -279,3 +279,7 @@ button:disabled,input:disabled { opacity:.48; cursor:default; }
 #report-mission { display:block; width:100%; max-width:100%; margin:10px 0; }
 #diff-body { overflow-wrap:anywhere; }
 #delivery-summary button + button { margin-left:6px; }
+
+/* "Autonomia total": stronger colour than "Aceitar tudo" (it gives more power). */
+.accept-all.autonomy.on { background: #4a0f14; border-color: #ff4d5e; color: #ffd0d5; font-weight: 700; }
+.autonomy-banner { border-color: #ff4d5e; }

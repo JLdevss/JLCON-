@@ -19,7 +19,7 @@ const MIXABLE: ProviderId[] = ['codex-cli', 'claude-code', 'gemini-cli'];
 import { SAMPLE_ROLES, SAMPLE_SEED } from './sample.js';
 import type { AgentLook, AgentProfile, AgentTool, ChatMessage, Mission, MissionPlan, MissionReport, Principal, Proposal, ProviderId, ScriptStep, Task } from './types.js';
 
-export type RoleKey = 'pesquisa' | 'implementacao' | 'testes' | 'revisao' | 'documentacao';
+export type RoleKey = 'pesquisa' | 'implementacao' | 'testes' | 'revisao' | 'documentacao' | 'desktop';
 
 export const ROLES: Record<RoleKey, { label: string; match: RegExp; tools: AgentTool[]; defaultName: string; color: string; look: AgentLook }> = {
   pesquisa: { label: 'Pesquisa', match: /pesquis|research|analis|investig/, tools: ['fs.write', 'jlcon.read'], defaultName: 'Lia', color: '#00bcd4', look: { hairStyle: 'curto', outfit: 'camisa', accessory: 'bone', skin: '#c98e62', hair: '#1c1c1c', pants: '#3d4a3a' } },
@@ -27,7 +27,21 @@ export const ROLES: Record<RoleKey, { label: string; match: RegExp; tools: Agent
   testes: { label: 'Testes', match: /test|qualidade|\bqa\b|verific/, tools: ['fs.write', 'shell', 'jlcon.read'], defaultName: 'Téo', color: '#36cfc9', look: { hairStyle: 'cacheado', outfit: 'moletom', accessory: 'fone', skin: '#7a4a2a', hair: '#1c1c1c', pants: '#3b3b3b' } },
   revisao: { label: 'Revisão', match: /revis|review|auditor/, tools: ['fs.write', 'jlcon.read'], defaultName: 'Rui', color: '#9254de', look: { hairStyle: 'careca', outfit: 'camisa', accessory: 'oculos', skin: '#f6d3b3', hair: '#cfcfcf', pants: '#4a3b2a' } },
   documentacao: { label: 'Documentação', match: /document|redat|escrit|\bdocs?\b/, tools: ['fs.write', 'jlcon.read'], defaultName: 'Dora', color: '#52c41a', look: { hairStyle: 'coque', outfit: 'jaleco', accessory: 'oculos', skin: '#a0663f', hair: '#8e3b26', pants: '#2f3a4f' } },
+  // Acts on the owner's screen with Deskcrew. Only works while "Autonomia total" is on (desk.full needs it).
+  desktop: { label: 'Operador de desktop', match: /desktop|operador/, tools: ['jlcon.read', 'desk.request', 'desk.full', 'pc.full'], defaultName: 'Kai', color: '#f5a623', look: { hairStyle: 'curto', outfit: 'moletom', accessory: 'fone', skin: '#d9a27a', hair: '#2b2b2b', pants: '#26323f' } },
 };
+
+/**
+ * "Use o Deskcrew e abra o Brave no YouTube", "clique em…", "digite no bloco de notas": work on the owner's screen,
+ * not code. Becomes ONE desktop task (no tests, no files). Asking for an app to be *built* is not a desktop request.
+ */
+export function desktopRequest(text: string): boolean {
+  const m = norm(text);
+  if (/\bdesk ?crew\b|\bdescrew\b/.test(m)) return true;
+  if (/^\s*(crie|criar|desenvolva|programe|implemente|construa|faca|fazer|escreva)\b[^.]*\b(app|aplicativo|site|sistema|programa|script|extensao|bot)\b/.test(m)) return false;
+  if (/\b(no|meu|na minha|nesse|neste) (desktop|computador|pc)\b|\bcontrol\w* (do|o|meu) (pc|computador|desktop)\b/.test(m)) return true;
+  return /\b(abr[aei]r?|abre|clic[aq]\w*|digit\w*|fech[ae]\w*|tocar?|toque|coloque)\b[^.]*\b(brave|chrome|edge|firefox|navegador|youtube|spotify|discord|whatsapp|bloco de notas|notepad|calculadora|explorador|janela)\b/.test(m);
+}
 
 export interface PlannedTask {
   key: string;
@@ -231,6 +245,11 @@ export class Manager {
     const found = this.pick(role, ROLES[role].tools, { executor });
     // Reuse an existing agent only if it runs on the chosen executor; otherwise create one for this role.
     if (found && found.provider === executor) return { agent: found, created: false };
+    return { agent: this.newAgent(p, role, executor, team), created: true };
+  }
+
+  /** A new agent for the role (unique name). With "Autonomia total" on, Service widens its tools on creation. */
+  private newAgent(p: Principal, role: RoleKey, executor: ProviderId, team?: boolean): AgentProfile {
     const r = ROLES[role];
     // Mixed mode: every AI gets its own team, named after the provider ("Ana · Gemini", floor "Equipe Gemini").
     const base = executor === 'simulated' ? `${r.defaultName} (teste)` : team ? `${r.defaultName} · ${PROVIDER_LABEL[executor] ?? executor}` : r.defaultName;
@@ -246,7 +265,40 @@ export class Manager {
       look: r.look,
       floor: team ? `Equipe ${PROVIDER_LABEL[executor] ?? executor}` : 'Equipe do Gerente',
     });
-    return { agent, created: true };
+    return agent;
+  }
+
+  /** "Use o Deskcrew e abra…": one task on the owner's screen, done by one AI agent with its own cursor. */
+  private async handleDesktop(p: Principal, text: string, executor: ProviderId, request: ChatMessage) {
+    if (!this.svc.autonomy())
+      throw new Error('Para eu mexer no seu computador, ligue “Autonomia total” (e “Aceitar tudo”, se não quiser aprovar cada missão). Nenhuma missão criada.');
+    if (TEXT_PROVIDERS.has(executor) || executor === 'simulated' || (executor === 'gemini-cli' && !(await this.svc.hasSecret('gemini-api-key'))))
+      throw new Error('Esse pedido precisa de uma IA com ferramentas: Codex, Claude ou Gemini com chave no cofre. Nenhuma missão criada.');
+    this.svc.state.chat.push(request);
+    const mission = await this.svc.createMission(p, {
+      title: short(text, 60),
+      goal: text,
+      floor: 'Operação no desktop',
+      seed: { 'README.md': `# Operação no desktop\n\n${text}\n` },
+      limits: { maxParallelSessions: 1 },
+    });
+    mission.plan = { request: text, planner: executor, simulated: false, note: 'Pedido no desktop: uma tarefa, feita com o Deskcrew pelo cursor do agente.', executor };
+    request.missionId = mission.id;
+    const { agent } = this.ensureAgent(p, 'desktop', executor);
+    const task = this.svc.assignTask(p, {
+      missionId: mission.id,
+      agentId: agent.id,
+      title: short(text, 60),
+      prompt: `${text}\n\nFaça isso na tela do dono usando a ferramenta desktop_act. Não crie arquivos: o resultado é o que acontece na tela. No final, diga em uma frase o que ficou aberto ou feito.`,
+      dependsOn: [],
+      role: 'desktop',
+      requiredTools: ROLES.desktop.tools,
+      rationale: `${agent.name}: operador de desktop (${agent.provider})`,
+    });
+    this.say(`Certo! ${agent.name} vai fazer isso no seu computador agora. Acompanhe pelo painel da missão.`, mission.id);
+    this.svc.startMission(p, mission.id);
+    this.svc.store.save();
+    return { mission, plan: mission.plan, tasks: [task] };
   }
 
   /** AI providers that are installed, logged in (or have a vault key) and have an adapter — for mixed missions. */
@@ -276,6 +328,7 @@ export class Manager {
     if (input.planner === 'simulated' && executor !== 'simulated') throw new Error('O planejador por regras não está disponível: o plano é feito pela própria IA escolhida.');
     const providerFor = (i: number): ProviderId => (mixed ? team[i % team.length] : executor);
     const request: ChatMessage = { id: newId('msg'), ts: now(), from: 'owner', author: p.name, text };
+    if (!mixed && desktopRequest(text)) return this.handleDesktop(p, text, executor, request);
     this.svc.state.chat.push(request);
 
     // 1) plan
@@ -346,17 +399,15 @@ export class Manager {
       ids.set(t.key, task.id);
       lines.push(`• ${t.title} → ${agent.name} (${agent.role})${t.dependsOn.length ? ` — depois de: ${t.dependsOn.map((k) => tasks.find((x) => x.key === k)!.title).join('; ')}` : ''}`);
     }
-    const head = textOnly
-      ? 'Entrega de texto com ' + providerNames[executor] + '.'
-      : plan.simulated
-        ? executor === 'simulated'
-          ? '⚠ PLANO SIMULADO — feito por regras fixas, sem IA.'
-          : 'Divisão padrão da equipe (a IA não devolveu um plano próprio).'
-        : `Plano feito por ${plan.planner}.`;
-    const exec = executor === 'simulated' ? ' Execução: roteiro de teste (sem IA).' : mixed ? ` Execução mista: ${team.map((pv) => PROVIDER_LABEL[pv] ?? pv).join(' + ')}, cada uma com a própria equipe.` : ` Execução: ${executor}.`;
+    // Chat: one short, human sentence. Planner, provider, task list and limits are in the mission panel.
+    const who = [...new Set([...ids.values()].map((id) => this.svc.agent(this.svc.task(id).agentId).name))];
+    const people = who.length > 1 ? `${who.slice(0, -1).join(', ')} e ${who.at(-1)}` : who[0];
+    const head = executor === 'simulated' ? '⚠ Plano de teste (sem IA). ' : '';
+    const hired = created.length ? ` Contratei ${created.length === 1 ? 'um agente novo' : `${created.length} agentes novos`}.` : '';
     this.say(
-      `${head}${exec}\n${plan.note}\n\n${tasks.length} tarefas, ${parallel} em paralelo no início (limite ${mission.limits.maxParallelSessions} sessões):\n${lines.join('\n')}` +
-        (created.length ? `\n\nCriei ${created.length} agente(s) só com as ferramentas do papel: ${created.join(', ')}.` : ''),
+      textOnly
+        ? `${head}Certo! ${people} vai preparar a resposta em texto. Acompanhe pelo painel da missão.`
+        : `${head}Certo! Dividi em ${tasks.length} tarefa${tasks.length > 1 ? 's' : ''} para ${people}.${hired} Acompanhe pelo painel da missão.`,
       mission.id,
     );
     if (input.autoStart !== false) this.svc.startMission(p, mission.id);
@@ -387,22 +438,34 @@ export class Manager {
       ...this.svc.state.sessions.filter(x => x.taskId === t.id).map(x => x.agentId),
     ];
     const excluded = this.svc.state.agents.filter(a => a.provider !== from.provider || a.id === from.id || previous.includes(a.id));
-    const to = role ? this.pick(role, req, { exclude: new Set(excluded.map(a=>a.id)) }) : undefined;
+    let to = role ? this.pick(role, req, { exclude: new Set(excluded.map(a=>a.id)) }) : undefined;
+    const quota = /out of credits|insufficient[_ ]quota|usage limit|rate limit|quota exceeded|billing|sem cr[eé]ditos|limite de uso|cota excedida/i.test(reason);
+    // "Autonomia total": the manager decides by itself. With no substitute it hires one (same role and AI),
+    // at most for 3 runs of the same task, and never when the account is out of quota (it would fail again).
+    const autonomous = this.svc.autonomy() && !quota && this.svc.state.sessions.filter((x) => x.taskId === t.id).length < 3;
+    let hired = false;
+    if (!to && autonomous && role) {
+      to = this.newAgent(this.self, role, from.provider);
+      hired = true;
+    }
     const pr: Proposal = { id: newId('pr'), missionId: t.missionId, taskId: t.id, fromAgentId: from.id, toAgentId: to?.id, reason, status: 'pending', createdAt: now() };
     this.svc.state.proposals.push(pr);
-    this.svc.store.emit({ kind: 'queue', action: 'reassign_proposed', missionId: t.missionId, taskId: t.id, agentId: from.id, measured: true, data: { to: to?.id, reason } });
+    this.svc.store.emit({ kind: 'queue', action: 'reassign_proposed', missionId: t.missionId, taskId: t.id, agentId: from.id, measured: true, data: { to: to?.id, reason, hired } });
+    // Chat: short. The reason and the options are in the mission panel ("Decisões").
+    const auto = to && (autonomous || this.svc.autoApprove()) && !quota;
     this.say(
-      to
-        ? `⚠ ${from.name} travou em "${t.title}" (${reason}).\nProposta: passar para ${to.name} (${to.role}, ${to.provider}), que já tem ${req.join(', ') || 'as mesmas ferramentas'}. Nenhuma permissão é ampliada. Aceitar?`
-        : `⚠ ${from.name} travou em "${t.title}" (${reason}).\nNenhum outro agente com papel ${role ? ROLES[role].label : '?'} e as permissões ${req.join(', ')} está disponível. Decisão sua: criar um agente para o papel, trocar o provedor de ${from.name} ou cancelar a tarefa.`,
+      auto
+        ? `${from.name} travou em "${t.title}". ${hired ? `Contratei ${to!.name} e passei` : `Passei`} a tarefa para ${to!.name}.`
+        : to
+          ? `${from.name} travou em "${t.title}". Posso passar para ${to.name}? Decida no painel da missão.`
+          : `${from.name} travou em "${t.title}" e não tenho substituto. Decida no painel da missão.`,
       t.missionId,
     );
-    // "Aceitar tudo": a substitute with the same role and the same permissions is accepted automatically.
-    // Deferred so the failing session finishes first; never when there is no substitute.
-    if (to && this.svc.autoApprove() && !/out of credits|insufficient[_ ]quota|usage limit|rate limit|quota exceeded|billing|sem cr[eé]ditos|limite de uso|cota excedida/i.test(reason)) {
+    // "Aceitar tudo" or "Autonomia total": accepted automatically. Deferred so the failing session finishes first.
+    if (auto) {
       setImmediate(() => {
-        if (pr.status !== 'pending' || !this.svc.autoApprove()) return;
-        this.decide({ role: 'operator', name: 'auto:aceitar-tudo' }, pr.id, 'accepted').catch((e) =>
+        if (pr.status !== 'pending' || !(this.svc.autoApprove() || this.svc.autonomy())) return;
+        this.decide({ role: 'operator', name: this.svc.autonomy() ? 'auto:autonomia-total' : 'auto:aceitar-tudo' }, pr.id, 'accepted', { quiet: true }).catch((e) =>
           this.svc.store.emit({ kind: 'queue', action: 'auto_accept_failed', missionId: pr.missionId, taskId: pr.taskId, measured: true, data: { error: String((e as Error).message) } }),
         );
       });
@@ -416,7 +479,7 @@ export class Manager {
     return this.svc.state.proposals.filter((x) => !missionId || x.missionId === missionId);
   }
 
-  async decide(p: Principal, id: string, decision: 'accepted' | 'rejected'): Promise<Proposal> {
+  async decide(p: Principal, id: string, decision: 'accepted' | 'rejected', opts: { quiet?: boolean } = {}): Promise<Proposal> {
     assertCan(p, 'task.assign');
     const pr = this.svc.state.proposals.find((x) => x.id === id);
     if (!pr) throw new Error('proposta não encontrada');
@@ -433,7 +496,8 @@ export class Manager {
     pr.decidedBy = p.name;
     this.svc.store.save();
     const to = pr.toAgentId ? this.svc.agent(pr.toAgentId).name : '—';
-    this.say(decision === 'accepted' ? `Reatribuído para ${to}. A fila continua; as tarefas dependentes seguem quando ela terminar.` : `Proposta recusada. A tarefa continua parada até sua decisão.`, pr.missionId);
+    const title = this.svc.task(pr.taskId).title;
+    if (!opts.quiet) this.say(decision === 'accepted' ? `Feito: ${to} assumiu "${title}".` : `Ok, "${title}" fica parada até você decidir.`, pr.missionId);
     return pr;
   }
 
@@ -469,22 +533,16 @@ export class Manager {
     const report: MissionReport = { missionId, createdAt: now(), request: m.plan?.request ?? m.goal, outcome: m.status, plannerSimulated: !!m.plan?.simulated, executionSimulated, tasks: rt, conflicts, pendingDecisions: pending };
     this.svc.state.reports = this.svc.state.reports.filter((r) => r.missionId !== missionId).concat(report);
     const done = rt.filter((t) => t.status === 'done');
-    const testsOk = rt.filter((t) => t.verified?.tests?.passed).length;
+    // Chat: the outcome in one line. Per-task status, tests and decisions are in "Ver relatório".
+    const desktopOnly = tasks.length > 0 && tasks.every((t) => t.role === 'desktop');
     this.say(
-      `📋 Relatório — ${m.status === 'done' ? 'missão concluída' : 'missão parada aguardando decisões'}.\n` +
-        `${done.length}/${rt.length} tarefas entregues; ${testsOk} com testes passando (rodados pela JL CON); ` +
-        `${done.reduce((n, t) => n + (t.verified?.files ?? 0), 0)} arquivos alterados (+${done.reduce((n, t) => n + (t.verified?.linesAdded ?? 0), 0)}/−${done.reduce((n, t) => n + (t.verified?.linesRemoved ?? 0), 0)}).\n` +
-        rt
-          .map((t) => {
-            const tt = t.verified?.tests;
-            // A task whose tests fail in its isolated copy but pass in a dependent task built on it (e.g. tests
-            // written before the implementation existed) is explained rather than shown as a bare failure.
-            const laterPass = tasks.some((x) => x.dependsOn.includes(t.taskId) && x.status === 'done' && x.result?.tests?.passed);
-            const testTxt = !tt ? '' : tt.count === 0 ? ' (nenhum teste nesta cópia)' : tt.passed ? ` (testes ok: ${tt.count})` : laterPass ? ' (testes falharam na cópia isolada; passaram na verificação conjunta)' : ' (testes falharam)';
-            return `• ${t.title} — ${t.agent}: ${t.status}${testTxt}${t.error ? ` — ${t.error.slice(0, 90)}` : ''}`;
-          })
-          .join('\n') +
-        `\n\nDecisões pendentes (${pending.length}):\n${pending.map((x) => `– ${x}`).join('\n') || '– nenhuma'}`,
+      desktopOnly
+        ? m.status === 'done'
+          ? `📋 Relatório: pronto, feito no seu computador. ${done[0]?.agentSummary ? done[0].agentSummary.split('\n')[0].slice(0, 160) : ''}`.trim()
+          : `📋 Relatório: não consegui terminar no seu computador. Veja o motivo no relatório.`
+        : m.status === 'done'
+          ? `📋 Relatório: missão concluída, ${done.length} de ${rt.length} tarefas entregues.`
+          : `📋 Relatório: missão parada, ${done.length} de ${rt.length} tarefas entregues.${pending.length ? ` ${pending.length === 1 ? 'Uma decisão espera' : `${pending.length} decisões esperam`} por você.` : ''}`,
       missionId,
     );
     this.svc.store.save();
