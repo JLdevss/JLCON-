@@ -14,7 +14,8 @@
     "jlcon": "node dist/jlcon.mjs",
     "pretest": "npm run build",
     "icon": "electron scripts/make-icon.cjs",
-    "dist": "npm run build && electron-builder --win nsis msi --x64 --publish never"
+    "dist": "npm run build && npm run vendor:deskcrew && electron-builder --win nsis msi --x64 --publish never",
+    "vendor:deskcrew": "node scripts/vendor-deskcrew.mjs"
   },
   "license": "UNLICENSED",
   "type": "module",
@@ -52,7 +53,8 @@
     },
     "files": [
       "dist/**/*",
-      "package.json"
+      "package.json",
+      "vendor/deskcrew/**/*"
     ],
     "asar": false,
     "win": {

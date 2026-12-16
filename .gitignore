@@ -13,3 +13,4 @@ vault.json
 daemon.json
 *.pem
 *.pfx
+vendor/
