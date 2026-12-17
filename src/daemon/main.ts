@@ -30,7 +30,7 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-const UI_FILES: Record<string, string> = { '': 'text/html; charset=utf-8', 'index.html': 'text/html; charset=utf-8', 'renderer.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8', 'jl-mark.png': 'image/png' };
+const UI_FILES: Record<string, string> = { '': 'text/html; charset=utf-8', 'index.html': 'text/html; charset=utf-8', 'renderer.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8', 'jl-mark.png': 'image/png', 'jl-logo-sign.png': 'image/png', 'jl-mascot.png': 'image/png' };
 const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 /** Vault reads go to the Electron main process over the fork IPC channel (the daemon never stores keys). */
