@@ -26,8 +26,14 @@ export function executorSelection(text: string): string | undefined {
   return Object.hasOwn(providers,command[1]) ? providers[command[1]] : undefined;
 }
 
+export function commandRequest(text: string): boolean {
+  const s = text.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  return /^(?:(?:por favor|quero que voce)[, ]+)?(?:rode|execute|use|abra|roda|executa)\b.{0,80}\b(?:cmd|prompt de comando|terminal do windows)\b/.test(s);
+}
+
 export function desktopRequest(text: string): boolean {
   const m = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
+  if (commandRequest(text)) return true;
   // Asked by name: "use o deskcrew…", "com o descrew…".
   if (/\b(use|usa|usando|usar|com|pelo|via)( o)? (desk ?c?rew|descrew|deskru|deskcru|deskrew|deskre[wvu])\b/.test(m)) return true;
   // Anything that sounds like building or changing software goes to the normal (coding) plan.

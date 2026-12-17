@@ -1,3 +1,4 @@
+import { killTree } from './process.js';
 import { execFile } from 'node:child_process';
 import { locateDeskcrew } from './locate.js';
 
@@ -23,14 +24,20 @@ export function parseWindows(out: string): DeskWindow[] {
   return res;
 }
 
-function run(args: string[], timeoutMs = 30000): Promise<{ code: number; stdout: string; stderr: string }> {
+function run(args: string[], timeoutMs = 30000, signal?: AbortSignal): Promise<{ code: number; stdout: string; stderr: string }> {
   const bin = locateDeskcrew();
   if (!bin) return Promise.resolve({ code: -1, stdout: '', stderr: 'deskcrew not found' });
-  return new Promise((resolve) =>
-    execFile(bin.command, [...bin.prefixArgs, ...args], { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) =>
-      resolve({ code: err ? ((err as { code?: number }).code ?? 1) : 0, stdout: String(stdout), stderr: String(stderr) }),
-    ),
-  );
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve({code:1,stdout:'',stderr:'Cancelado'});
+    const child = execFile(bin.command, [...bin.prefixArgs, ...args], { windowsHide:true }, (err,stdout,stderr) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', stop);
+      resolve({ code: err || signal?.aborted ? 1 : 0, stdout: String(stdout), stderr: String(stderr) });
+    });
+    const stop = () => { if (child.pid && child.exitCode === null) killTree(child.pid); };
+    const timer = setTimeout(stop,timeoutMs);
+    signal?.addEventListener('abort',stop,{once:true});
+  });
 }
 
 export async function listWindows(filter: string, agentName?: string): Promise<DeskWindow[]> {
@@ -104,11 +111,11 @@ export interface DeskRunResult {
 }
 
 /** One Deskcrew command as this agent (its own cursor). Separate arguments, no shell. Validate with checkDeskCommand first. */
-export async function deskRun(agentName: string, verb: string, args: string[], window?: string): Promise<DeskRunResult> {
+export async function deskRun(agentName: string, verb: string, args: string[], window?: string, signal?: AbortSignal): Promise<DeskRunResult> {
   const problem = checkDeskCommand(verb, args);
   const startedAt = new Date().toISOString();
   if (problem) return { ok: false, reply: problem, startedAt, endedAt: startedAt };
-  const r = await run(['--agent', agentName, ...(window ? ['-w', window] : []), verb, ...args], 120000);
+  const r = await run(['--agent', agentName, ...(window ? ['-w', window] : []), verb, ...args], 120000, signal);
   const reply = (r.stdout + (r.stderr ? `\n${r.stderr}` : '')).trim().slice(0, 6000);
   return { ok: r.code === 0 && !/^error\b/i.test(reply), reply, startedAt, endedAt: new Date().toISOString() };
 }

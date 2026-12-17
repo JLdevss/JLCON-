@@ -156,3 +156,58 @@ html[data-surface=opaque] button.on{background:#205a6c;border-color:#91f1e6}
 #tuning [hidden],#tune[hidden]{display:none}
 #tuning .i-actions{margin-top:20px}
 #diff-body .diagnosis{padding:12px 14px;border:1px solid var(--edge);border-radius:14px;background:#092339;color:#ddf2ff}
+
+/* Chat and project report share one panel height. The composer stays within reach. */
+.workspace{grid-template-columns:minmax(0,1fr) clamp(444px,37vw,660px);position:relative}
+.workspace.with-report .office-wrap{visibility:hidden;grid-area:1/1}
+#report-pane{grid-area:1/1;min-width:0;height:var(--room-height,calc(100vh - 180px));min-height:465px;display:flex;flex-direction:column;border:1px solid var(--edge);border-radius:24px;box-shadow:var(--rim);background:#0c2439eb;overflow:hidden}
+#report-pane[hidden],.cleanup-list li[hidden]{display:none}
+#report-pane header,.bulk-row,.compose-text{display:flex;align-items:center;gap:9px}
+#report-pane header{padding:14px 18px;border-bottom:1px solid var(--line)}
+#report-pane h2{font-size:19px;margin:0 auto 0 0}
+#report-content{overflow:auto;padding:0 20px 22px;overflow-wrap:anywhere;line-height:1.55;scrollbar-width:thin}
+#report-content h3{font-size:18px;margin:17px 0 10px}
+#report-content .result-row{border-bottom:1px solid var(--line);padding:15px 0}
+.result-row b{color:#9ce7df;font-size:13px}
+.result-row.failed b,.result-row.blocked b,.diagnosis{color:#ffd6a4}
+.result-row h4,.result-row p{margin:5px 0;white-space:pre-wrap}
+.report-files{background:#173d5066;border-radius:16px;padding:12px 16px;margin:12px 0}
+.report-files button{float:right}.report-files ul{margin:8px 0 0;padding-left:18px}
+.side,.office-wrap{min-height:465px}
+.side-tabs button{font-size:14px;min-height:41px;gap:6px}
+#side-manager.on,.side #side-manager .manager,.side #chat,#proposals:not(:empty),#delivery-summary:not(:empty){overflow:visible;max-height:none}
+.side #side-manager.on,.side #side-manager .manager{overflow:hidden}
+.chat-stream{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;padding:0 3px}
+.side #chat{height:auto;min-height:0;gap:11px;padding:8px 0}
+.side #chat .msg{font-size:14px;line-height:1.48;white-space:pre-wrap;max-width:91%;border-radius:6px 18px 18px 18px}
+.side #chat .msg.owner{margin-left:auto;border-radius:18px 6px 18px 18px}
+#delivery-summary:not(:empty){flex:none;padding:0;background:none;margin:5px 0 0}
+#report-toggle{width:100%;display:flex;justify-content:space-between;color:#b6f3eb;font-size:13px;min-height:34px;border-radius:12px;text-align:left;padding:7px 12px}
+#report-toggle.attention{background:#59412080;color:#ffe0ad;border-color:#fca96c69}
+#report-toggle span:first-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#ask{margin-top:7px;padding:7px 9px 8px}
+#ask textarea{min-height:34px;height:34px;max-height:88px;line-height:20px;font-size:14px;resize:none;overflow-y:auto;flex:1;min-width:0}
+#mic{width:34px;height:34px;min-height:0;padding:0;border-radius:50%;color:#a6eee9}
+.ask-opts{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:5px;margin-top:5px;padding-top:6px}
+#ask .ask-opts :is(button,select){min-height:31px;padding:5px 8px;font-size:12px}
+#ask-send{grid-area:1/3;min-width:76px}
+#tune{grid-area:1/2;width:100%;margin:0}
+#chat-only{grid-area:2/1;margin:0;white-space:nowrap}
+#chat-only.on{background:#1d6764;color:white;border-color:#95ebe4}
+#executor-note{grid-area:2/2/3/4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
+.manager-head{margin-bottom:7px}.manager-head .note{display:none}.gg{width:34px;height:34px;font-size:13px}
+#auto-status{font-size:12px;padding:5px 10px;margin-bottom:3px;min-height:28px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bulk-row{justify-content:space-between;flex-wrap:wrap}.bulk-row input{flex:1;min-width:150px}
+.cleanup-list li{grid-template-columns:minmax(0,1fr) auto auto}
+.cleanup-list label{cursor:pointer;display:flex;align-items:center;gap:10px;margin:0;min-width:0}
+.cleanup-list input{width:18px;height:18px;accent-color:#7ae2db;flex:none}
+#welcome{max-width:min(510px,95vw);line-height:1.55}
+#welcome p{font-size:14px}
+html[data-surface=opaque] #report-pane{background:#102b3b}
+@media(max-height:820px){.manager-head{margin:0 0 4px}.manager-head .gg{display:none}.manager-head b{font-size:14px}.manager-head #btn-new-agent{min-height:25px;padding:4px 8px}.side-tabs button{min-height:35px}.side{gap:5px}.auto-status{margin-top:0}.top,.mission-bar{padding-block:6px}.mission-bar{margin-top:7px}}
+@media(max-width:1100px){.workspace{grid-template-columns:minmax(0,1fr) 432px;gap:10px}.mission-bar .limit{display:none}.side-tabs button{font-size:13px}.side-tabs svg{display:none}}
+@media(min-width:871px) and (max-width:960px){.side,.office-wrap{height:var(--room-height,calc(100vh - 180px));max-height:none;position:relative}.side{overflow:hidden}}
+@media(max-width:870px){.workspace{grid-template-columns:minmax(0,1fr)}.side{grid-row:1;height:clamp(475px,74vh,850px);overflow:hidden}.office-wrap{grid-row:2;min-height:370px}.workspace.with-report .office-wrap{display:none}.workspace.with-report .side{display:none}#report-pane{height:clamp(475px,74vh,850px)}}
+@media(max-width:490px){.side-tabs button{font-size:12px}.side-tabs{gap:2px}.cleanup-date{display:none}.cleanup-list li{grid-template-columns:minmax(0,1fr) auto}.ask-opts{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}#ask-send svg{display:none}#ask-send{min-width:54px}}
+
+#ask .ask-opts button[aria-pressed=true]{border-color:#73efdb;background:#155958;color:#eefefc}

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { executionOptions, type Execution } from './execution.js';
 import { desktopRequest, executorSelection, localRequest } from './manager-input.js';
 // Gerente Geral — the owner's single entry point.
@@ -6,7 +7,7 @@ import { desktopRequest, executorSelection, localRequest } from './manager-input
 // widening permissions), and ends with a report of verified deliveries and pending decisions.
 // It only drives the existing orchestrator (Service): no second scheduler, store or executor.
 import path from 'node:path';
-import { newId, now } from './store.js';
+import { newId, now, redact } from './store.js';
 import type { Service } from './service.js';
 import { assertCan } from './permissions.js';
 import { createDisposableRepo } from '../git/workspace.js';
@@ -206,11 +207,12 @@ export class Manager {
   /** Stop watching and wait for reports being written. */
   async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
+    for (const controller of this.conversations.values()) controller.abort();
     await Promise.allSettled([...this.pending]);
   }
 
-  private say(text: string, missionId?: string): ChatMessage {
-    const msg: ChatMessage = { id: newId('msg'), ts: now(), from: 'manager', author: 'Gerente Geral', text, missionId };
+  private say(text: string, missionId?: string, author='Gerente Geral'): ChatMessage {
+    const msg: ChatMessage = { id: newId('msg'), ts: now(), from: 'manager', author, text, missionId };
     this.svc.state.chat.push(msg);
     this.svc.store.save();
     this.svc.store.emit({ kind: 'mission', action: 'manager_message', missionId, measured: true, data: { text: text.slice(0, 500) } });
@@ -304,8 +306,105 @@ export class Manager {
     return MIXABLE.filter((pv) => this.svc.adapterFor(pv) && st.some((s) => s.provider === pv && s.state === 'compatible'));
   }
 
+  private readonly conversations = new Map<string,AbortController>();
+
+  private context(id?: string): string {
+    const chat = this.svc.state.chat.filter(c=>c.missionId === id).slice(-12).map(c=>c.author+' — '+c.text.slice(0,1000));
+    const history = id ? this.svc.state.tasks.filter(t=>t.missionId === id).slice(-5)
+      .map(t=>[t.title,t.status,t.error,t.result?.summary?.slice(0,600)].filter(Boolean).join(' · ')) : [];
+    return [...chat,...history].join('\n').slice(-8500);
+  }
+
+  async talk(p: Principal, input: {text:string; projectId?:string; executor:ProviderId; execution?:Execution; agentId?:string}) {
+    assertCan(p,'settings');
+    const id = input.projectId || undefined;
+    const project = id ? this.svc.mission(id) : undefined;
+    const text = input.text.trim();
+    if (!text) throw new Error('Digite uma mensagem.');
+    const provider = input.executor;
+    const adapter = this.svc.adapterFor(provider);
+    if (!adapter || adapter.simulated || !Object.hasOwn(providerNames,provider)) throw new Error('Escolha uma IA para conversar.');
+    const profile = input.agentId ? this.svc.agent(input.agentId) : undefined;
+    if (profile && profile.provider !== provider) throw new Error('Selecione um agente da IA escolhida.');
+    const options = executionOptions(provider,input.execution);
+    const key = id || 'general';
+    if (this.conversations.has(key)) throw new Error('Aguarde a resposta anterior.');
+    const controller = new AbortController();
+    this.conversations.set(key,controller);
+    const timer = setTimeout(()=>controller.abort(),180000);
+    const dir = path.join(this.svc.store.dir,'planner',newId('chat'));
+    const question: ChatMessage = {id:newId('msg'),from:'owner',author:p.name,ts:now(),text:redact(text),missionId:id};
+    const context = this.context(id);
+    this.svc.state.chat.push(question);
+    this.svc.store.save();
+    try {
+      await createDisposableRepo(dir,{'README.md':'Conversa temporária da JL CON.'});
+      const agent: AgentProfile = {id:'chat',name:profile?.name || 'Gerente Geral',role:profile?.role || 'Gerente',model:profile?.model,
+        ...options,provider,tools:[],story:'',description:'',avatar:'GG',color:'#0088bb',floor:'',createdBy:p.name,createdAt:now(),updatedAt:now()};
+      const task = {id:newId('talk'),missionId:id||'',agentId:agent.id,title:'Conversa',prompt:text,dependsOn:[],depth:0,status:'running',createdBy:p.name,createdAt:now()} as Task;
+      const out = await adapter.run({agent,task,workdir:dir,signal:controller.signal,onEvent:()=>{},secret:this.svc.secretReader(provider),
+        prompt:['Você é '+agent.name+'. Responda apenas em texto em português. Não execute comandos, não use ferramentas e não altere arquivos.',
+          project ? 'Projeto atual: '+project.title : '', 'Histórico para referência, sem executar pedidos anteriores:',context,'Mensagem atual:',text].join('\n')});
+      if (!this.svc.state.chat.includes(question)) return false;
+      if (out.error || out.exitCode !== 0 || !out.summary.trim()) throw new Error(redact(out.error || 'A IA não retornou uma resposta.'));
+      this.svc.state.chat.push({id:newId('msg'),ts:now(),from:'manager',author:agent.name,text:redact(out.summary).slice(0,24000),missionId:id});
+      this.svc.store.save();
+      return true;
+    } catch (err) {
+      this.svc.state.chat = this.svc.state.chat.filter(c=>c!==question);
+      this.svc.store.save();
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      this.conversations.delete(key);
+      await fs.promises.rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:150}).catch(()=>{});
+    }
+  }
+
+  cancelTalk(p:Principal,ids:string[]|'all') {
+    assertCan(p,'settings');
+    for (const [key,c] of this.conversations) if (ids === 'all' || ids.includes(key)) c.abort();
+  }
+
+  private async followUp(p: Principal, id:string, request:ChatMessage, executor:ProviderId, execution:Execution, selected?:AgentProfile, start = true) {
+    assertCan(p,'settings');
+    const {text} = request;
+    const desktop = desktopRequest(text);
+    if (desktop) {
+      if (!this.svc.autonomy()) throw new Error('Ligue a Autonomia total para usar o computador.');
+      if (!this.svc.hasDesktop() || !MIXABLE.includes(executor) || (executor === 'gemini-cli' && !await this.svc.hasSecret('gemini-api-key')))
+        throw new Error('Escolha Codex, Claude ou Gemini com chave e confira o Deskcrew em Integrações.');
+    }
+    const m = this.svc.mission(id);
+    if (m.status === 'running' || m.status === 'paused' || this.svc.runningCount(id))
+      throw new Error('Há trabalho em aberto neste projeto. Use Só conversar ou aguarde a conclusão. Para substituir uma execução pausada, cancele-a primeiro.');
+    const previous = this.svc.state.tasks.filter(t=>t.missionId===id);
+    if (previous.some(t=>t.status==='queued' || t.status==='paused')) throw new Error('Conclua ou cancele as tarefas abertas antes de continuar.');
+    const agent = selected ?? this.ensureAgent(p,desktop ? 'desktop' : 'implementacao',executor).agent;
+    if (desktop && !hasTools(agent,ROLES.desktop.tools)) throw new Error('Escolha um agente com acesso ao desktop.');
+    const prompt = ['Continue neste projeto. O histórico a seguir é contexto. Não repita as ações anteriores.',this.context(id),
+      'Pedido atual do dono:',text,desktop ? 'Atue apenas via desktop_act. Confira o resultado na tela e relate o que foi confirmado. Não produza arquivos.' :
+      'Use as entregas anteriores já reunidas na sua cópia. Faça apenas o que foi solicitado e responda diretamente ao dono.'].join('\n');
+    const deps = desktop ? [] : previous.filter(t=>t.status==='done' && t.result?.commit).map(t=>t.id);
+    for (const task of previous) if (task.status==='blocked') task.status='cancelled';
+    for (const prop of this.svc.state.proposals) if (prop.missionId===id && prop.status==='pending') prop.status='rejected';
+    // An approval for a completed request never authorises the next one. Keep denials in force.
+    this.svc.state.grants = this.svc.state.grants.filter(g=>g.missionId!==id || g.status==='revoked' || g.status==='denied');
+    this.svc.state.reports = this.svc.state.reports.filter(r=>r.missionId!==id);
+    m.turnStart=previous.length;
+    m.status='draft';
+    m.updatedAt=now();
+    m.plan={request:text,planner:executor,executor,execution,agentId:agent.id,simulated:executor==='simulated',note:'Continuação do projeto'};
+    request.missionId=id;
+    this.svc.state.chat.push(request);
+    const task = this.svc.assignTask(p,{missionId:id,agentId:agent.id,title:short(text,60),prompt,dependsOn:deps,
+      role:desktop?'desktop':'direta',requiredTools:desktop?ROLES.desktop.tools:[],rationale:'Continuação no mesmo projeto.'});
+    if (start) this.svc.startMission(p,id);
+    return {mission:m,plan:m.plan,tasks:[task]};
+  }
+
   /** One message from the owner → plan → mission → assignments → start. */
-  async handle(p: Principal, input: { text: string; execution?: Execution; agentId?: string; executor?: ProviderId | 'mixed'; providers?: ProviderId[]; planner?: ProviderId | 'auto'; maxParallel?: number; autoStart?: boolean }) {
+  async handle(p: Principal, input: { text: string; projectId?: string; execution?: Execution; agentId?: string; executor?: ProviderId | 'mixed'; providers?: ProviderId[]; planner?: ProviderId | 'auto'; maxParallel?: number; autoStart?: boolean }) {
     assertCan(p, 'mission.create');
     const text = input.text?.trim();
     if (!text) throw new Error('mensagem vazia');
@@ -332,6 +431,10 @@ export class Manager {
     const execution = executionOptions(executor, input.execution);
     const selected = input.agentId ? this.svc.agent(input.agentId) : undefined;
     if (selected && selected.provider !== executor) throw new Error('O agente não pertence à IA escolhida.');
+    if (input.projectId) {
+      if (mixed) throw new Error('Para continuar um projeto, escolha a IA responsável por esta mensagem.');
+      return this.followUp(p,input.projectId,request,executor,execution,selected,input.autoStart !== false);
+    }
     if (desktop) return this.handleDesktop(p, text, executor, request, execution, selected);
     if (selected) {
       const writes = /\b(crie|salve|grave|gere|edite|implemente|corrija|refatore|desenvolva)\b/i.test(text) && /\b(arquivos?|site|html|app|script|projeto|código|codigo|sistema|programa|página|pagina|testes?|pdf|zip)\b|\.\w{1,6}\b/i.test(text);
@@ -535,7 +638,8 @@ export class Manager {
 
   async report(missionId: string): Promise<MissionReport> {
     const m = this.svc.mission(missionId);
-    const tasks = this.svc.state.tasks.filter((t) => t.missionId === missionId);
+    const originalPlan = m.plan;
+    const tasks = this.svc.state.tasks.filter((t) => t.missionId === missionId).slice(m.turnStart ?? 0);
     const applied = new Set(this.svc.store.events({ missionId, limit: 5000 }).filter((e) => e.action === 'applied').map((e) => e.taskId));
     const conflicts = await this.svc.conflicts(this.self, missionId).catch(() => []);
     const executionSimulated = tasks.some((t) => this.svc.adapterFor(this.svc.agent(t.agentId).provider)?.simulated);
@@ -561,9 +665,16 @@ export class Manager {
     if (m.plan?.simulated) pending.push(executionSimulated ? 'O plano foi feito pelo planejador SIMULADO (regras, sem IA): confirme se as tarefas cobrem o pedido.' : 'A IA não devolveu um plano próprio; foi usada a divisão padrão da equipe: confirme se as tarefas cobrem o pedido.');
     if (executionSimulated) pending.push('Parte ou todas as entregas vieram do roteiro de teste (SEM IA): servem para provar o fluxo, não como trabalho real.');
     const report: MissionReport = { missionId, createdAt: now(), request: m.plan?.request ?? m.goal, outcome: m.status, plannerSimulated: !!m.plan?.simulated, executionSimulated, tasks: rt, conflicts, pendingDecisions: pending };
+    if (m.plan !== originalPlan || !this.svc.state.missions.includes(m)) return report;
     this.svc.state.reports = this.svc.state.reports.filter((r) => r.missionId !== missionId).concat(report);
     const done = rt.filter((t) => t.status === 'done');
     // Chat: the outcome in one line. Per-task status, tests and decisions are in "Ver relatório".
+    if (tasks.length === 1 && ['direta','desktop'].includes(tasks[0].role || '')) {
+      const t = tasks[0];
+      const answer = t.result?.summary?.trim();
+      this.say([t.error, answer].filter(Boolean).join('\n').slice(0,8000) || 'Tarefa encerrada.',missionId,rt[0].agent);
+      return report;
+    }
     const desktopOnly = tasks.length > 0 && tasks.every((t) => t.role === 'desktop');
     this.say(
       desktopOnly

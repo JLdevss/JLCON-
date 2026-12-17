@@ -5,7 +5,19 @@ Microempresa de IA no seu computador: você monta uma equipe de agentes com as *
 com entregas verificáveis (diff Git, testes rodados pela própria JL CON, eventos).
 Cada usuário configura suas próprias contas. A CLI ou a API escolhida pode consumir cota e gerar cobranças.
 
-> **0.1.6 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. Código aberto sob a licença **GNU AGPL-3.0** (veja [Licença](#licença)).
+> **0.1.7 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. Código aberto sob a licença **GNU AGPL-3.0** (veja [Licença](#licença)).
+
+## Projetos e conversas
+
+A janela mantém o projeto selecionado ao enviar outra tarefa. O agente recebe um resumo recente da conversa e os commits das entregas concluídas no projeto. A continuação usa uma IA por vez. Enquanto houver trabalho em andamento ou em pausa, use **Só conversar** para tirar dúvidas. **+ Novo** prepara um projeto separado e só cria a pasta quando você envia uma tarefa. Em **Excluir…**, filtre por nome, selecione um grupo ou marque os concluídos. A confirmação informa o que será removido.
+
+**Só conversar** usa o provedor selecionado para uma resposta em texto e pode consumir cota. A JL CON usa uma pasta temporária isolada, sem credenciais de controle da sessão, sem conceder autonomia ao agente e sem criar outro projeto. O histórico fica no projeto aberto ou na conversa geral. Ao trocar de provedor, o contexto recente vai para o provedor escolhido.
+
+Clique na faixa de atividade para abrir o relatório ao lado do chat, com tarefas, falhas, nomes e arquivos. **Ouvir** usa uma voz local em português ou a voz incluída na versão de desktop. **Parar leitura** encerra o áudio. O microfone abre a digitação por voz do Windows (Win + H), que pode usar reconhecimento online da Microsoft conforme as configurações do sistema. Revise o texto antes de enviá-lo.
+
+Na primeira abertura, selecione acesso limitado ou revise as permissões de controle. Os comandos do CMD pelo Deskcrew exigem acesso ao PC aprovado e a permissão de comandos do agente. O aplicativo executa o processo em segundo plano e mostra a atividade em **Eventos**. Para interromper uma execução, use **Pausar**, **Cancelar** ou **Parar tudo agora**. Dados de instalações anteriores são preservados.
+
+A leitura local inclui [meSpeak](https://github.com/mikolalysenko/mespeak) 2.0.2, derivado de eSpeak e speak.js, sob GNU GPL. O pacote de código da distribuição contém a biblioteca, sua configuração e a voz em português.
 
 ## Agente, modelo e controle do PC
 
@@ -19,7 +31,7 @@ Um pedido como “use o Deskrew e abra o YouTube” vai para uma única tarefa d
 
 **Autonomia total** vem desligada. Ao ativá-la, você permite que agentes aprovados acessem arquivos, rede, comandos e janelas com os direitos do usuário conectado. Isso pode incluir dados pessoais e credenciais. A autorização é por agente e missão. Com **Aceitar tudo** também ligado, as aprovações passam a ser automáticas. Mantenha-o desligado para revisar cada pedido. **Parar tudo agora** revoga o acesso e pausa as missões afetadas. Não desfaz ações já realizadas. As restrições do Windows e do provedor continuam valendo.
 
-**Por que deu erro?** e **Travou de novo por quê?** abrem o relatório da missão selecionada localmente. Use **Apagar…** para remover uma missão ou limpar todo o histórico da JL CON. Isso remove também as cópias de trabalho das missões. Os perfis de agentes, arquivos exportados e backups externos permanecem.
+**Por que deu erro?** e **Travou de novo por quê?** abrem o relatório da missão selecionada localmente. Use **Excluir…** para remover uma missão ou limpar todo o histórico da JL CON. Isso remove também as cópias de trabalho das missões. Os perfis de agentes, arquivos exportados e backups externos permanecem.
 
 ## Marca da JL CON
 

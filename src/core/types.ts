@@ -71,6 +71,7 @@ export interface MissionLimits {
 }
 
 export interface Mission {
+  turnStart?: number; // offset of the current request in the project task history
   id: string;
   title: string;
   goal: string;
@@ -258,6 +259,7 @@ export interface State {
   grants: DeskGrant[];
   settings: {
     maxGlobalSessions: number;
+    setupPending?: boolean;
     toolPaths?: Record<string, string>;
     /** "Aceitar tudo" (owner opt-in, off by default). Missing = off. */
     autoApprove?: { enabled: boolean; by?: string; since?: string };

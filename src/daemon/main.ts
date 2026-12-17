@@ -78,6 +78,7 @@ export function ipcSecrets(channel: NodeJS.Process = process): SecretSource | un
 export async function startDaemon(opts: { home?: string; port?: number; ownerTokenFile?: string; web?: { dir: string }; secrets?: SecretSource; allowSimulated?: boolean } = {}) {
   const home = opts.home ?? jlconHome();
   const store = new Store(home);
+  if (opts.allowSimulated || process.env.JLCON_TOUR || process.env.JLCON_SHOTS) store.state.settings.setupPending=false;
   applyToolPaths(store.state.settings.toolPaths);
   const svc = new Service(store, {
     // The scripted (non-AI) test provider exists only for automated tests and the UI tour, never in normal use.

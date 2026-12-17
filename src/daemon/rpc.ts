@@ -23,10 +23,12 @@ export function makeRpc(svc: Service, mgr?: Manager, opts: { mcpEnv?: Record<str
   const methods: Record<string, (p: Principal, a: Params) => unknown> = {
     // Gerente Geral: one chat in, plan + assignments + proposals + report out
     codexModels: (p) => (assertCan(p, 'settings'), codexModels()),
-    managerSend: (p, a) => needMgr().handle(p, { text: a.text, execution: a.execution, agentId: a.agentId, executor: a.executor, providers: a.providers, planner: a.planner, maxParallel: a.maxParallel, autoStart: a.autoStart }),
+    managerTalk: (p, a) => needMgr().talk(p, a as never),
+    managerSend: (p, a) => needMgr().handle(p, { projectId: a.projectId, text: a.text, execution: a.execution, agentId: a.agentId, executor: a.executor, providers: a.providers, planner: a.planner, maxParallel: a.maxParallel, autoStart: a.autoStart }),
     ...integrationMethods(svc, opts),
     managerChat: (p, a) => {
       const messages = needMgr().chat(p, svc.readScope(p, a.missionId));
+      if (a.threadOnly && p.role === 'owner') return messages.filter(m => m.missionId === (a.missionId || undefined));
       return p.role === 'agent' ? messages.filter((m) => m.missionId === p.missionId) : messages;
     },
     proposals: (p, a) => needMgr().proposals(p, svc.readScope(p, a.missionId)),
@@ -57,7 +59,11 @@ export function makeRpc(svc: Service, mgr?: Manager, opts: { mcpEnv?: Record<str
     pauseMission: (p, a) => svc.pauseMission(p, a.id),
     cancelMission: (p, a) => svc.cancelMission(p, a.id),
     // Owner only (the service checks it). Not offered over MCP: an AI never erases the owner's history.
-    deleteMissions: (p, a) => svc.deleteMissions(p, a.all === true ? 'all' : a.ids),
+    deleteMissions: (p, a) => {
+      const ids = a.all === true ? 'all' : a.ids;
+      if (ids === 'all' || Array.isArray(ids)) mgr?.cancelTalk(p,ids);
+      return svc.deleteMissions(p,ids);
+    },
     updateLimits: (p, a) => svc.updateLimits(p, a.id, a.limits ?? {}),
     assignTask: (p, a) => svc.assignTask(p, { ...a, missionId: a.missionId ?? p.missionId } as never),
     reassignTask: (p, a) => svc.reassignTask(p, a.id, a.agentId),
@@ -82,9 +88,16 @@ export function makeRpc(svc: Service, mgr?: Manager, opts: { mcpEnv?: Record<str
       const s = svc.state.settings;
       return {
         maxGlobalSessions: s.maxGlobalSessions,
+        setupPending: s.setupPending === true,
         autoApprove: { enabled: s.autoApprove?.enabled === true, by: s.autoApprove?.by, since: s.autoApprove?.since },
         autonomy: { enabled: s.autonomy?.enabled === true, by: s.autonomy?.by, since: s.autonomy?.since },
       };
+    },
+    finishSetup: (p) => {
+      assertCan(p,'settings');
+      svc.state.settings.setupPending = false;
+      svc.store.save();
+      return true;
     },
     setAutoApprove: (p, a) => svc.setAutoApprove(p, a.enabled === true),
     setAutonomy: (p, a) => svc.setAutonomy(p, a.enabled === true),

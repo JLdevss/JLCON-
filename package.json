@@ -1,6 +1,6 @@
 {
   "name": "jlcon",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "JL CON — microempresa de IA local",
   "main": "dist/main.cjs",
   "scripts": {
@@ -20,16 +20,17 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "mespeak": "2.0.2",
+    "three": "^0.187.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "@types/three": "^0.187.0",
-    "three": "^0.187.0",
     "zod": "^4.6.7"
   },
   "allowScripts": {

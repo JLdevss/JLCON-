@@ -78,7 +78,7 @@ export interface ServiceConfig {
   desk?: {
     click: (agentName: string, window: string, target: string) => Promise<{ ok: boolean; reply: string; handle?: string; startedAt: string; endedAt: string }>;
     /** Any allowed Deskcrew command as this agent (scope 'desktop', Autonomia total). */
-    run?: (agentName: string, verb: string, args: string[], window?: string) => Promise<{ ok: boolean; reply: string; startedAt: string; endedAt: string }>;
+    run?: (agentName: string, verb: string, args: string[], window?: string, signal?: AbortSignal) => Promise<{ ok: boolean; reply: string; startedAt: string; endedAt: string }>;
   };
   tickMs?: number;
 }
@@ -637,7 +637,7 @@ export class Service {
       depth = parent.depth + 1;
     }
     if (depth > m.limits.maxDelegationDepth) throw new BadRequest(`delegation depth ${depth} exceeds limit ${m.limits.maxDelegationDepth}`);
-    const count = this.state.tasks.filter((t) => t.missionId === m.id).length;
+    const count = this.state.tasks.filter((t) => t.missionId === m.id).length - (m.turnStart ?? 0);
     if (count >= m.limits.maxTasks) throw new BadRequest(`mission task limit ${m.limits.maxTasks} reached`);
     for (const d of input.dependsOn ?? []) if (this.task(d).missionId !== m.id) throw new BadRequest('dependency from another mission');
     const t: Task = {
@@ -716,7 +716,7 @@ export class Service {
     this.ticking = true;
     try {
       for (const m of this.state.missions.filter((m) => m.status === 'running')) {
-        const tasks = this.state.tasks.filter((t) => t.missionId === m.id);
+        const tasks = this.state.tasks.filter((t) => t.missionId === m.id).slice(m.turnStart ?? 0);
         for (const t of tasks.filter((t) => t.status === 'queued' || t.status === 'blocked')) {
           const deps = t.dependsOn.map((d) => this.task(d));
           if (deps.some((d) => ['failed', 'cancelled'].includes(d.status))) {
@@ -761,7 +761,7 @@ export class Service {
           this.sessionPromises.add(pr);
           void pr.finally(() => this.sessionPromises.delete(pr));
         }
-        const all = this.state.tasks.filter((t) => t.missionId === m.id);
+        const all = this.state.tasks.filter((t) => t.missionId === m.id).slice(m.turnStart ?? 0);
         // Settled = nothing can move without a human decision.
         const terminal = (t: Task) => ['done', 'failed', 'cancelled'].includes(t.status);
         const stuck = (t: Task) => t.status === 'blocked' && !!t.error?.startsWith('aguardando decisão');
@@ -819,7 +819,7 @@ export class Service {
       if (!adapter) throw new Error(`o provedor ${agent.provider} não tem executor nesta JL CON (troque o provedor do agente)`);
       fs.mkdirSync(sessionDir, { recursive: true });
       await addWorktree(m.repoPath, workdir, branch);
-      const depBranches = t.dependsOn.map((d) => this.task(d).result).filter((r) => r?.commit).map((r) => r!.branch!);
+      const depBranches = t.dependsOn.map((d) => this.task(d).result).filter((r) => r?.commit).map((r) => r!.commit!);
       if (depBranches.length) {
         const mr = await mergeInto(workdir, depBranches);
         this.store.emit({ ...base, kind: "session", action: "based_on_dependencies", measured: true, data: { merged: mr.merged, conflict: mr.conflict } });
@@ -865,7 +865,7 @@ export class Service {
       const commit = diff.files.length ? await headOf(workdir) : undefined;
       // Only verify sessions that finished cleanly: a failed/interrupted session has nothing to verify.
       const sessionOk = !reason && !outcome.error && outcome.exitCode === 0;
-      const tests = m.testCommand && sessionOk ? await this.runTests(workdir, m.testCommand) : undefined;
+      const tests = m.testCommand && t.role !== 'desktop' && t.role !== 'direta' && sessionOk ? await this.runTests(workdir, m.testCommand) : undefined;
       const result: TaskResult = {
         summary: redact(outcome.summary),
         exitCode: outcome.exitCode,
@@ -931,6 +931,7 @@ export class Service {
         ? [
             'Você controla o desktop pela ferramenta MCP jlcon "desktop_act" (Deskcrew, com o seu próprio cursor). Cada chamada é um comando:',
             '- {"command":"launch","args":["brave","https://www.youtube.com/results?search_query=ai+engineering"]} abre um app (com argumentos, como uma URL);',
+            '- Para executar um comando no CMD em segundo plano, use {"command":"run","args":["cmd.exe /d /c ver","--ms","30000"]}. Substitua ver pelo comando solicitado. Não abra um terminal interativo. Confira o retorno e informe o resultado.',
             '- {"command":"windows"} lista as janelas; {"command":"see","window":"<título>"} lê os controles de uma janela;',
             '- {"command":"click","window":"<título>","args":["Nome do controle"]}; {"command":"type","window":"<título>","args":["texto"]}; {"command":"key","args":["enter"]};',
             '- {"command":"wait","args":["texto que deve aparecer"]}. Outros comandos: scroll, select, set, focus, close, shot, apps.',
@@ -1112,12 +1113,17 @@ export class Service {
     if (!grant || grant.status === 'revoked' || grant.status === 'denied') grant = this.requestWholeDesktop(p, m, agent, 'Controlar o desktop nesta missão');
     if (grant.status !== 'granted') refuse('autorização do desktop pendente: o dono precisa aprovar na JL CON (ou ligar Aceitar tudo). Tente de novo em alguns segundos.');
     if (!this.cfg.desk?.run) refuse('controle do desktop indisponível neste computador', BadRequest);
-    const r = await this.cfg.desk!.run!(agent.name, verb, args, window);
+    const signal = this.running.get(p.taskId!)?.abort.signal;
+    if (verb === 'run') {
+      if (!agent.tools.includes('shell')) refuse('Este agente não tem permissão para comandos.');
+      this.store.emit({ ...base, kind: 'action', action: 'terminal_started', measured:true, data:{ command: 'CMD', phase: 'started' } });
+    }
+    const r = await this.cfg.desk!.run!(agent.name, verb, args, window, signal);
     const action = isDeskAction(verb, args);
     if (r.ok && action && p.sessionId) this.deskActs.set(p.sessionId, (this.deskActs.get(p.sessionId) ?? 0) + 1);
     // Typed text and clipboard values are not logged, only their length (same rule as Deskcrew's own log). Replies that
     // can carry screen text, the clipboard or command output are logged by size only.
-    const shown = ['type', 'set', 'clip', 'do'].includes(verb) ? args.map((a) => `[${a.length} caracteres]`) : args.map((a) => a.slice(0, 200));
+    const shown = ['type', 'set', 'clip', 'do', 'run'].includes(verb) ? args.map((a) => `[${a.length} caracteres]`) : args.map((a) => a.slice(0, 200));
     this.store.emit({ ...base, kind: 'desk', action: r.ok ? verb : `${verb}_failed`, measured: true, data: { ok: r.ok, action, command: verb, args: shown, window, reply: deskReplyForLog(verb, r.reply), startedAt: r.startedAt, endedAt: r.endedAt, cursor: agent.name, color: agent.color } });
     return r;
   }

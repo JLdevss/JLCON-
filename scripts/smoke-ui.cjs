@@ -208,8 +208,8 @@ async function main() {
       document.querySelector('#ask-text').value='travou denovo porque';
       document.querySelector('#ask').requestSubmit();
     });
-    check('Pergunta de diagnóstico abre o relatório local',await evaluate(()=>!!document.querySelector('#diff[open] .diagnosis')) && d.svc.state.missions.length===1);
-    await evaluate(()=>document.querySelector('#diff').close());
+    check('Pergunta de diagnóstico abre o relatório local',await evaluate(()=>!!document.querySelector('.workspace.with-report #report-pane:not([hidden]) #report-content h3')) && d.svc.state.missions.length===1);
+    await click('#close-report');
     await click('#glass-mode');
     check('Modo opaco oculta o fundo',await evaluate(()=>getComputedStyle(document.querySelector('#optics')).display==='none'&&document.querySelector('#glass-mode').getAttribute('aria-pressed')==='false'));
     await capture('opaco');
@@ -237,9 +237,8 @@ async function main() {
     const field=document.querySelector('#ask-text');
     field.value='Onde tá o relatório e os arquivos?';
     document.querySelector('#ask').requestSubmit();
-    const dialog=document.querySelector('#diff');
-    const ok=dialog.open && !!dialog.querySelector('#report-mission') && !!dialog.querySelector('#report-download');
-    if (dialog.open) dialog.close();
+    const dialog=document.querySelector('#report-pane');
+    const ok=!dialog.hidden && !!dialog.querySelector('#download-zip') && !!dialog.querySelector('.result-row');
     return ok;
   });
   check('Consulta de relatório sem nova missão',reportVisible && baseline.missions===d.svc.state.missions.length && baseline.sessions===d.svc.state.sessions.length);
@@ -252,7 +251,9 @@ async function main() {
       item.once('done',(_event,state)=>{clearTimeout(timeout);resolve(state==='completed');});
     });
   });
+  await capture('relatorio');
   await click('#download-zip');
+  await click('#close-report');
   check('Download ZIP pelo painel',await download && fs.existsSync(zipFile) && fs.readFileSync(zipFile).subarray(0,2).toString()==='PK');
   await verifyViewport(1366, 850);
   await verifyViewport(950, 740);

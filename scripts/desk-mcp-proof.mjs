@@ -34,6 +34,9 @@ try {
     const client = new Client({name:'jlcon-proof',version:'1.0.0'});
     try {
       await client.connect(new StdioClientTransport({...ctx.jlconMcp,env:{...process.env,...ctx.jlconMcp.env}}));
+      const cmd = await client.callTool({name:'desktop_act',arguments:{command:'run',args:['cmd.exe /d /c echo JL-CON-CMD-OK','--ms','5000']}});
+      assert.ok(!cmd.isError,cmd.content[0].text);
+      assert.match(JSON.parse(cmd.content[0].text).reply,/JL-CON-CMD-OK/);
       const answer = await client.callTool({name:'desktop_act',arguments:{command:'click',window:'JLCON Prova '+num,args:['Agente '+num+' clicar']}});
       assert.ok(!answer.isError,answer.content[0].text);
       assert.ok(JSON.parse(answer.content[0].text).ok,answer.content[0].text);
@@ -55,7 +58,7 @@ try {
   const state = JSON.parse(fs.readFileSync(result,'utf8').replace(/^\uFEFF/,''));
   assert.equal(state.clicks,1);
   assert.deepEqual(tasks[0].result.files,[]);
-  console.log('PASS · approval → desktop_act via MCP → one real click → no files · deterministic client');
+  console.log('PASS · approval → desktop_act via MCP → CMD echo → one real click → no files · deterministic client');
 } finally {
   await daemon?.close();
   win.kill();

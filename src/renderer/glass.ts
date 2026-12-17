@@ -87,7 +87,7 @@ function createOptics(canvas: HTMLCanvasElement) {
     gl.uniform1f(radius,0);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.enable(gl.SCISSOR_TEST);
-    for(const el of document.querySelectorAll<HTMLElement>('.top,.mission-bar,.office-wrap,.side,#integrations section,#events,.tabs button.on,.side-tabs button.on,#ask,dialog[open]')){
+    for(const el of document.querySelectorAll<HTMLElement>('.top,.mission-bar,.office-wrap,#report-pane:not([hidden]),.side,#integrations section,#events,.tabs button.on,.side-tabs button.on,#ask,dialog[open]')){
       const b=el.getBoundingClientRect();
       if(b.width<2||b.height<2||b.bottom<0||b.top>h)continue;
       const r=parseFloat(getComputedStyle(el).borderTopLeftRadius)||20;

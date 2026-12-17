@@ -41,7 +41,7 @@ function redactDeep<T>(v: T): T {
 }
 
 export function emptyState(): State {
-  return { version: 1, chat: [], proposals: [], reports: [], agents: [], missions: [], tasks: [], sessions: [], grants: [], settings: { maxGlobalSessions: 8, autoApprove: { enabled: false } } };
+  return { version: 1, chat: [], proposals: [], reports: [], agents: [], missions: [], tasks: [], sessions: [], grants: [], settings: { setupPending: true, maxGlobalSessions: 8, autoApprove: { enabled: false } } };
 }
 
 /** Local history: state.json (atomic writes) + events.jsonl (append-only). */
@@ -86,6 +86,7 @@ export class Store {
       for (const g of this.state.grants) if (g.status === 'granted' || g.status === 'pending') g.status = 'revoked';
       this.state.clients = [];
       this.state.settings.autoApprove = { enabled: false };
+      this.state.settings.autonomy = { enabled: false };
       if (fs.existsSync(this.stateFile)) fs.copyFileSync(this.stateFile, this.stateFile + '.' + newId('corrupt'), fs.constants.COPYFILE_EXCL);
       this.save();
       this.emit({ kind: 'action', action: 'state_recovered', measured: true, data: { message: 'Histórico recuperado da cópia local. Revise as missões e reconecte as CLIs.' } });
