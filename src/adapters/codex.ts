@@ -1,3 +1,4 @@
+import { cliTuning } from '../core/execution.js';
 import type { Adapter, AdapterEvent, RunContext, RunOutcome } from './types.js';
 import { runJsonl } from './process.js';
 import { locateCodex } from './locate.js';
@@ -106,6 +107,7 @@ export const codexAdapter: Adapter = {
     const mode = ctx.fullAccess ? 'danger-full-access' : ctx.agent.tools.includes('fs.write') ? 'workspace-write' : 'read-only';
     const args = [...bin.prefixArgs, 'exec', '--json', '--ephemeral', '--ignore-user-config', '-s', mode, '-C', ctx.workdir];
     if (ctx.agent.model) args.push('-m', ctx.agent.model);
+    args.push(...cliTuning('codex-cli', ctx.agent));
     const winSandbox = process.platform === 'win32' && !ctx.fullAccess ? codexWindowsSandbox() : undefined;
     if (winSandbox) args.push('-c', `windows.sandbox=${toml(winSandbox)}`);
     else if (process.platform === 'win32' && !ctx.fullAccess)

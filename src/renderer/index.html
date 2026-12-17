@@ -80,7 +80,7 @@
                 <option value="api-gemini">Google Gemini API</option><option value="api-deepseek">DeepSeek API</option><option value="api-xai">xAI API</option>
                 </optgroup>
               </select></label>
-            <div class="note" id="executor-note"></div><button class="primary" id="ask-send">Enviar  <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 20 4l-7 16-2-7zM11 13l9-9"/></svg></button>
+            <button type="button" id="tune" class="small" aria-haspopup="dialog">Agente e modelo</button><div class="note" id="executor-note"></div><button class="primary" id="ask-send">Enviar  <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 20 4l-7 16-2-7zM11 13l9-9"/></svg></button>
           </div>
         </form>
       </section>
@@ -94,6 +94,23 @@
     <section id="tab-events" class="tab"><h1 class="events-title">Trilha de eventos</h1><div id="events"></div></section>
   </main>
 
+  <dialog id="tuning" class="i-dialog" aria-labelledby="tune-title">
+    <form id="tune-form">
+      <h2 id="tune-title">Agente e modelo</h2>
+      <label>Agente<select id="tune-agent"></select></label>
+      <p class="note">A equipe automática divide o trabalho. Ao escolher um agente, você envia o pedido diretamente a ele.</p>
+      <div id="tune-model-box">
+        <label>Modelo<select id="tune-model"></select></label>
+        <label id="custom-model-box" hidden>Identificador do modelo<input id="custom-model" maxlength="128" autocomplete="off"></label>
+      </div>
+      <div class="tune-grid" id="tune-grid">
+        <label>Velocidade<select id="tune-speed"><option value="normal">Normal</option><option value="fast">Rápida</option></select></label>
+        <label>Esforço<select id="tune-effort"></select></label>
+      </div>
+      <p class="note" id="tune-note" role="status"></p>
+      <div class="i-actions"><button type="button" id="tune-close">Cancelar</button><button class="primary" type="submit">Aplicar</button></div>
+    </form>
+  </dialog>
   <dialog id="diff"><div id="diff-body"></div><form method="dialog"><button>Fechar</button></form></dialog>
   <div id="toast"></div>
   <script src="renderer.js"></script>

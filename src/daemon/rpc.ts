@@ -1,3 +1,4 @@
+import { codexModels } from '../adapters/model-catalog.js';
 import type { Service } from '../core/service.js';
 import { BadRequest } from '../core/service.js';
 import type { Manager } from '../core/manager.js';
@@ -21,7 +22,8 @@ export function makeRpc(svc: Service, mgr?: Manager, opts: { mcpEnv?: Record<str
   };
   const methods: Record<string, (p: Principal, a: Params) => unknown> = {
     // Gerente Geral: one chat in, plan + assignments + proposals + report out
-    managerSend: (p, a) => needMgr().handle(p, { text: a.text, executor: a.executor, providers: a.providers, planner: a.planner, maxParallel: a.maxParallel, autoStart: a.autoStart }),
+    codexModels: (p) => (assertCan(p, 'settings'), codexModels()),
+    managerSend: (p, a) => needMgr().handle(p, { text: a.text, execution: a.execution, agentId: a.agentId, executor: a.executor, providers: a.providers, planner: a.planner, maxParallel: a.maxParallel, autoStart: a.autoStart }),
     ...integrationMethods(svc, opts),
     managerChat: (p, a) => {
       const messages = needMgr().chat(p, svc.readScope(p, a.missionId));

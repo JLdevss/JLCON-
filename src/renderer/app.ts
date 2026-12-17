@@ -1,5 +1,6 @@
+import { mountTuning } from './tuning.js';
 import { installGlass } from './glass.js';
-import { executorSelection, localRequest } from '../core/manager-input.js';
+import { desktopRequest, executorSelection, explainMission, localRequest } from '../core/manager-input.js';
 import type { AgentProfile, DeskGrant, JlEvent, Mission, Task } from '../core/types.js';
 import type { AgentMetrics } from '../core/service.js';
 import { mountConnections, type VaultBridge } from './connections.js';
@@ -105,8 +106,8 @@ function showCleanup() {
     const live = m.status === 'running' ? ' Ela está em execução: as sessões são encerradas antes.' : '';
     if (!confirm('Apagar a missão "' + m.title + '"?' + live + ' Não dá para desfazer.')) return;
     b.disabled = true;
-    const r = await act(() => rpc('deleteMissions', { ids: [m.id] }));
-    if (r) toast('Missão apagada.');
+    const r = await act(() => rpc<{leftovers?:string[]}>('deleteMissions', { ids: [m.id] }));
+    if (r) toast(r.leftovers?.length ? 'Histórico removido. Uma pasta ficou em uso. Consulte os eventos.' : 'Missão apagada.');
     showCleanup();
   }));
   box.querySelector<HTMLButtonElement>('#clean-all')?.addEventListener('click', async (e) => {
@@ -116,14 +117,15 @@ function showCleanup() {
       '\nOs agentes continuam. Não dá para desfazer.';
     if (!confirm(msg)) return;
     (e.currentTarget as HTMLButtonElement).disabled = true;
-    const r = await act(() => rpc('deleteMissions', { all: true }));
-    if (r) toast('Tudo apagado. A JL CON está zerada.');
+    const r = await act(() => rpc<{leftovers?:string[]}>('deleteMissions', { all: true }));
+    if (r) toast(r.leftovers?.length ? 'Histórico removido. Há pastas em uso. Consulte os eventos.' : 'Histórico apagado. Os agentes foram mantidos.');
     showCleanup();
   });
   const dlg = $<HTMLDialogElement>('#diff');
   if (!dlg.open) dlg.showModal();
 }
 // ───────── Gerente Geral (single chat) ─────────
+const tuning = mountTuning(() => agents, () => rpc('codexModels'));
 let chatCount = -1;
 let pendingProps: { id: string; taskId: string; fromAgentId: string; toAgentId?: string; reason: string; status: string }[] = [];
 let chatMission = '';
@@ -147,7 +149,15 @@ $('#ask').addEventListener('submit', async (e) => {
   }
   const intent = localRequest(text);
   if (intent) {
-    if (intent === 'delivery') showDeliveryReport();
+    if (intent === 'diagnosis') {
+      // Older versions turned follow-up questions into empty missions. Prefer the original incident.
+      const chosen = missions.find(m => m.id === currentMission);
+      if (chosen && localRequest(chosen.goal) === 'diagnosis') {
+        const original = missions.slice(0, missions.indexOf(chosen)).reverse().find(m => localRequest(m.goal) !== 'diagnosis');
+        if (original) { currentMission = original.id; renderMissionBar(); renderDeliveries(); void refresh(); }
+      }
+      showDeliveryReport();
+    } else if (intent === 'delivery') showDeliveryReport();
     else toast('Nenhuma missão criada. Use os botões da proposta ou descreva o que deseja fazer.');
     $<HTMLTextAreaElement>('#ask-text').value = '';
     return;
@@ -159,13 +169,23 @@ $('#ask').addEventListener('submit', async (e) => {
     toast('Nenhuma IA pronta para executar. Abra Integrações: faça login numa CLI ou guarde uma chave de API.');
     return;
   }
+  if (desktopRequest(text)) {
+    if (!['codex-cli','claude-code','gemini-cli'].includes(execSel.value)) {
+      toast('Escolha uma única CLI com controle de desktop. Use Codex, Claude ou Gemini com chave no cofre.');
+      return;
+    }
+    if (!autonomyOn) {
+      await setAutonomy(true);
+      if (!autonomyOn) return;
+    }
+  }
   btn.disabled = true;
   btn.textContent = 'Planejando…';
   // The plan is made by the same AI that executes (no rule-based planner in normal use).
   const executor = execSel.value;
-  const r = await act(() => rpc<{ mission: Mission }>('managerSend', { text, executor, planner: executor === 'simulated' ? 'simulated' : 'auto' }));
+  const r = await act(() => rpc<{ mission: Mission }>('managerSend', { text, executor, ...tuning.current(), planner: executor === 'simulated' ? 'simulated' : 'auto' }));
   btn.disabled = false;
-  btn.textContent = 'Enviar ao gerente';
+  btn.textContent = 'Enviar';
   if (r) {
     $<HTMLTextAreaElement>('#ask-text').value = '';
     currentMission = r.mission.id;
@@ -188,7 +208,10 @@ function showDeliveryReport() {
   box.innerHTML = '<h3>Relatório e arquivos</h3><p class="note">Consulte uma missão anterior sem usar a cota do provedor.</p>' +
     '<select id="report-mission" aria-label="Missão do relatório">' +
     [...missions].reverse().map(m => '<option value="' + esc(m.id) + '"' + (m.id === currentMission ? ' selected' : '') + '>' + esc(m.title) + ' · ' + esc(m.id) + '</option>').join('') + '</select>' +
+    '<p class="diagnosis">' + esc(explainMission(item.tasks, item.grants ?? [])) + '</p>' +
+    (item.mission.plan?.execution ? '<p class="note">' + esc([item.mission.plan.executor, item.mission.plan.execution.model, item.mission.plan.execution.speed === 'fast' ? 'Rápida' : '', item.mission.plan.execution.effort].filter(Boolean).join(' · ')) + '</p>' : '') +
     (files.length ? '<p>' + files.map(esc).join('<br>') + '</p><button id="report-download" class="primary small">Baixar entregas em ZIP</button>' :
+      item.tasks.length && item.tasks.every(t => t.role === 'desktop' || t.role === 'direta') ? '<p class="note">Veja o resultado da ação ou a resposta do agente abaixo.</p>' :
       '<p class="delivery-warning">Nenhum arquivo verificado nesta missão. Não há ZIP para baixar.</p>') +
     item.tasks.map(t => '<h4>' + esc(t.title) + ' · ' + esc(labels[t.status] ?? t.status) + '</h4>' +
       (t.error ? '<p class="minus">' + esc(t.error) + '</p>' : '') +
@@ -223,6 +246,8 @@ function renderDeliveries() {
     if(final && desktopOnly) {
       const ok = item.mission.status==='done';
       box.innerHTML='<div class="'+(ok?'delivery-ok':'delivery-warning')+'"><b>'+(ok?'Feito no seu computador':'Não terminou no seu computador')+'</b><br>'+(ok?'Esta missão age na tela, não grava arquivos. Veja o que foi feito em “Quem faz o quê”.':'Veja o motivo no resumo da tarefa em “Quem faz o quê”.')+'</div>';
+    } else if (final && item.tasks.some(t => t.role === 'direta')) {
+      box.textContent = item.mission.status === 'done' ? 'Resposta disponível no relatório.' : 'Confira o motivo no relatório.';
     } else if(final) {
       box.innerHTML='<div class="delivery-warning"><b>Nenhum arquivo entregue</b><br>Esta missão terminou sem alterações verificadas no Git. Confira o resumo de cada tarefa em “Quem faz o quê”.</div>';
     }
@@ -706,7 +731,7 @@ async function openAgent(id?: string) {
     <div class="row2"><div><label>Provedor</label><select name="provider">${Object.keys(providerNames).filter((p) => p !== 'simulated' || a?.provider === p).map((p) => `<option ${a?.provider === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div><div><label>Modelo (opcional)</label><input name="model" value="${v('model')}"></div></div>
     <label>Equipe</label><input name="floor" value="${v('floor', 'Térreo')}">
     <label>Ferramentas permitidas</label><div class="tools">${TOOLS.map(([t, d]) => `<label title="${d}"><input type="checkbox" name="tool" value="${t}" ${a?.tools.includes(t as never) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
-    <p class="note">Controle do desktop nunca vem de uma ferramenta: cada uso exige sua autorização por missão e por janela.</p></details>
+    <p class="note">O controle do PC depende das autorizações da missão. Verifique as opções Autonomia total e Aceitar tudo.</p></details>
     <div class="actions"><button class="primary" id="save" type="submit">Salvar</button></div></details>
     ${a ? `<p class="note">Criado por ${esc(a.createdBy)} em ${esc(a.createdAt.slice(0, 16).replace('T', ' '))}</p>` : ''}
   </form>`;
@@ -768,10 +793,10 @@ async function setAcceptAll(on: boolean) {
     '',
     'A JL CON passa a aceitar sozinha:',
     '• reatribuir uma tarefa travada para outro agente com o mesmo papel e as mesmas permissões;',
-    '• pedidos de controle do desktop, só nas janelas que o próprio agente nomeou e só enquanto a tarefa dele roda;',
+    '• pedidos de controle das janelas indicadas pelo agente. Com Autonomia total ligada, TODAS as missões recebem acesso ao PC inteiro automaticamente;',
     '• buscar CLIs em todos os discos locais. O registro MCP exige uma confirmação separada em Integrações.',
     '',
-    'Continua proibido: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre e um agente ampliar as próprias permissões.',
+    'Com Autonomia total, as permissões do seu usuário do Windows ficam disponíveis aos agentes, inclusive acesso a dados pessoais.',
     'Você desliga com um clique, e desligar revoga o controle de janelas concedido automaticamente.',
   ].join('\n');
   if (on && !confirm(msg)) return;
@@ -796,7 +821,9 @@ function showAutonomy(on: boolean) {
 }
 async function setAutonomy(on: boolean) {
   const msg = [
-    'Ligar “Autonomia total”?',
+    'Ligar “Autonomia total” para todos os agentes até você desligar?',
+    acceptAll ? 'Atenção! “Aceitar tudo” está ligado. Esta missão e as próximas terão acesso ao PC sem outra confirmação.' : 'Autorize o agente no painel de cada missão.',
+    'O Windows continua exigindo confirmação para ações de administrador.',
     '',
     'Os agentes passam a poder fazer tudo neste computador:',
     '• trabalhar fora da cópia da missão, usar a internet e rodar comandos sem a sandbox do Codex, do Claude e do Gemini;',
@@ -832,6 +859,7 @@ async function renderEvents() {
 
 async function refresh() {
   [agents, missions] = await Promise.all([rpc<AgentProfile[]>('listAgents'), rpc<Mission[]>('listMissions')]);
+  tuning.render();
   if (!currentMission || !missions.some((m) => m.id === currentMission)) currentMission = missions.at(-1)?.id ?? '';
   [metrics, progress] = await Promise.all([rpc<AgentMetrics[]>('metrics', { missionId: currentMission || undefined }), rpc<typeof progress>('progress', {})]);
   renderMissionBar();

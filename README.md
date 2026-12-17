@@ -7,6 +7,20 @@ Cada usuário configura suas próprias contas. A CLI ou a API escolhida pode con
 
 > **0.1.6 para testes no Windows x64.** O instalador local ainda não tem assinatura digital. Código aberto sob a licença **GNU AGPL-3.0** (veja [Licença](#licença)).
 
+## Agente, modelo e controle do PC
+
+Em **Executar com**, escolha a CLI. No botão logo abaixo, selecione a equipe automática ou um agente daquela IA. Um agente escolhido recebe o pedido diretamente. As opções valem para novas missões dessa CLI enquanto a janela estiver aberta. A seleção de uma missão fica registrada no plano e a sessão registra as opções enviadas.
+
+- **Codex CLI** lê a lista de modelos visíveis no catálogo local e usa os níveis de esforço anunciados por cada modelo. A lista inclui a velocidade rápida quando disponível. Sem catálogo, informe o identificador em **Outro modelo**.
+- **Claude Code** aceita os aliases de modelo e opções de esforço e velocidade conforme o modelo, a versão e a conta. O modo rápido pode aumentar o consumo. A configuração é enviada por sessão.
+- **Gemini CLI** permite escolher o modelo. Para comandos do Deskcrew, configure uma chave do Gemini no cofre. O login de texto não permite controlar o computador.
+
+Um pedido como “use o Deskrew e abra o YouTube” vai para uma única tarefa de desktop. A JL CON verifica se houve uma ação do Deskcrew e dispensa arquivos. Um clique ou a abertura do navegador, por si só, não garante que um vídeo esteja sendo reproduzido. Confira a resposta e a janela. Comandos de desktop não são repetidos automaticamente por outro agente.
+
+**Autonomia total** vem desligada. Ao ativá-la, você permite que agentes aprovados acessem arquivos, rede, comandos e janelas com os direitos do usuário conectado. Isso pode incluir dados pessoais e credenciais. A autorização é por agente e missão. Com **Aceitar tudo** também ligado, as aprovações passam a ser automáticas. Mantenha-o desligado para revisar cada pedido. **Parar tudo agora** revoga o acesso e pausa as missões afetadas. Não desfaz ações já realizadas. As restrições do Windows e do provedor continuam valendo.
+
+**Por que deu erro?** e **Travou de novo por quê?** abrem o relatório da missão selecionada localmente. Use **Apagar…** para remover uma missão ou limpar todo o histórico da JL CON. Isso remove também as cópias de trabalho das missões. Os perfis de agentes, arquivos exportados e backups externos permanecem.
+
 ## Marca da JL CON
 
 A marca azul da JL CON é um desenho vetorial em `src/renderer/jl-mark.svg`. Após instalar as dependências, use `npm run icon` para renovar os ícones do Windows, da sede 3D e do site. Para exportar também o monograma transparente e as assinaturas horizontais, execute `npm run icon -- out/marca`.
@@ -80,7 +94,7 @@ Botão no topo, só para o dono, com confirmação e faixa visível enquanto est
 - pedidos de controle do desktop **só nas janelas que o próprio agente nomeou**, enquanto a tarefa dele roda;
 - buscar CLIs nos discos locais e usar os caminhos encontrados. Abrir o app preserva os perfis. Para registrar a JL CON no Codex, Claude e Gemini, clique em **Buscar e conectar por MCP** e confirme. A JL CON guarda uma cópia em `~/.jlcon/backups` antes de alterar cada perfil. O botão **Desfazer conexões automáticas** remove os registros criados por essa ação.
 
-Continua proibido mesmo ligado: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre, um agente ampliar as próprias permissões. Desligar revoga na hora o controle de janelas concedido automaticamente. Prova isolada (CLIs escrevendo em pastas temporárias): `node scripts/auto-setup-proof.mjs`.
+Desligar revoga o controle de janelas concedido automaticamente. Confira os riscos de combinar essa opção com **Autonomia total** acima. Prova isolada (CLIs escrevendo em pastas temporárias): `node scripts/auto-setup-proof.mjs`.
 
 **Modo navegador** (`npm run web`): o daemon serve a interface em `http://127.0.0.1:<porta>/ui/`. O link impresso é de uso único (5 min) e troca por um cookie HttpOnly/SameSite=Strict; a API só aceita a página dessa mesma origem e Host. As permissões são as mesmas do app. Não rode o app e o modo web ao mesmo tempo (o modo web recusa se já houver daemon).
 
@@ -128,9 +142,9 @@ codex mcp add jlcon -- node "<pasta>\dist\mcp.mjs"
 
 Ferramentas MCP: `list_teams`, `list_agents`, `get_agent`, `agent_history`, `create_agent`, `edit_agent`,
 `list_missions`, `create_mission`, `assign_task`, `start_mission`, `pause_mission`, `cancel_mission`,
-`get_progress`, `get_metrics`, `get_events`, `read_delivery`, `request_desktop_access`, `desktop_click`.
+`get_progress`, `get_metrics`, `get_events`, `read_delivery`, `request_desktop_access`, `desktop_click` e `desktop_act`.
 
-Prova dos cursores (Windows, Deskcrew já instalado por você):
+Prova dos cursores (Windows com Deskcrew incluído ou instalado):
 
 ```powershell
 $env:JLCON_DESKCREW_PATH = "C:\caminho\deskcrew.exe"   # se não estiver no PATH
@@ -185,7 +199,7 @@ daemon (processo separado, 127.0.0.1, tokens por papel) ── executa sessões
 | MCP | O teste tests/mcp-registration.live.mjs usa perfis descartáveis. Confirmou inclusão, leitura, proteção de registro substituído, remoção e revogação no Codex, Claude e Gemini. Não executa missões de IA. |
 | Sede 3D | Dez etapas do tour com a equipe simulada, incluindo clique no agente, câmera, atualização de estado e volta à visão geral. A captura usa renderização fora da tela. |
 | Interface | O teste scripts/smoke-ui.cjs verifica a busca, relatório, download, diferenças e rolagem em duas larguras. As tarefas desse teste seguem um roteiro sem IA. |
-| Desktop | A prova de janelas do Deskcrew com roteiro controlado é histórica. O controle por agentes reais continua sem validação nesta rodada. |
+| Desktop | Testes com janelas reais e clientes determinísticos. Para validar o pedido, a autorização e o clique pelo MCP em Windows com PowerShell 7, rode `node scripts/desk-mcp-proof.mjs`. A reprodução em serviços de vídeo depende da conta, do navegador e do site. |
 | Outros sistemas | Sem validação desta versão em macOS ou Linux. |
 
 ## Dados locais e diagnóstico

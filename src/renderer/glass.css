@@ -144,3 +144,15 @@ html[data-surface=opaque] button.on{background:#205a6c;border-color:#91f1e6}
 /* "Autonomia total" stays red on glass too (the amber .accept-banner rule above would win otherwise) */
 .accept-banner.autonomy-banner{background:#3a1116e0;border-color:#ff4d5ecc;color:#ffd9dd}
 .accept-banner.autonomy-banner b{color:#ff8a95}
+
+#tune{grid-column:1/-1;grid-row:2;justify-content:flex-start;max-width:100%;width:100%;overflow:hidden;text-overflow:ellipsis;display:block;text-align:left;white-space:nowrap;color:#c4ecff}
+#tune::before{content:"⚙";margin-right:7px}
+#executor-note{grid-row:3}
+#tuning{max-width:min(460px,94vw);max-height:90vh;overflow:auto}
+#tuning label{font-size:13px;color:#d9edff}
+#tuning select{display:block;width:100%;margin-top:6px}
+#tuning .note{margin:8px 0 14px;line-height:1.5}
+.tune-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#tuning [hidden],#tune[hidden]{display:none}
+#tuning .i-actions{margin-top:20px}
+#diff-body .diagnosis{padding:12px 14px;border:1px solid var(--edge);border-radius:14px;background:#092339;color:#ddf2ff}

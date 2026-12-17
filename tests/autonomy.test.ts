@@ -313,6 +313,8 @@ describe('Autonomia total — the whole desktop through Deskcrew', () => {
 describe('Gerente — pedidos de desktop', () => {
   it('recognises desktop requests (the user\'s own words) but not requests to build an app', () => {
     expect(desktopRequest(YOUTUBE)).toBe(true);
+    expect(desktopRequest('use o deskrew e abra uam aba na web  bote um video no youtube')).toBe(true);
+    expect(desktopRequest('usa o deskru e abre o navegador')).toBe(true);
     expect(desktopRequest('abra o bloco de notas e digite oi')).toBe(true);
     expect(desktopRequest('controle o meu pc e feche o spotify')).toBe(true);
     expect(desktopRequest('quero que você abra o youtube no chrome')).toBe(true);
@@ -450,4 +452,36 @@ describe('the AIs run without their sandbox only when approved', () => {
     expect(normal[normal.indexOf('--permission-mode') + 1]).toBe('dontAsk');
     expect(normal).toContain('--restricted');
   });
+});
+
+it('o pedido real aguarda o dono antes da IA e usa as opções só nesta missão', async () => {
+  let applied: RunContext['agent'] | undefined;
+  const s = setup(fakeAi(async (ctx,p) => {
+    applied = ctx.agent;
+    await s.deskAct(p,{command:'click',args:['Reproduzir'],window:'Prova'});
+  }));
+  const a = s.createAgent(owner,{name:'Luz', role:'Operadora',provider:'codex-cli',model:'original'});
+  s.setAutonomy(owner,true);
+  const rpc = makeRpc(s,mgr);
+  const input = {text:'use o deskrew e abra uam aba na web  bote um video no youtube', executor:'codex-cli',
+    agentId:a.id, execution:{model:'modelo-teste',speed:'fast',effort:'ultra'}};
+  await rpc.call(owner,'managerSend',input);
+  await waitFor(()=>s.state.grants.length>0);
+  expect(seen).toHaveLength(0);
+  const grant = s.state.grants[0];
+  expect(grant).toMatchObject({agentId:a.id,status:'pending',scope:'pc'});
+  await rpc.call(owner,'decideDesk',{id:grant.id,decision:'granted'});
+  await waitFor(()=>s.state.tasks[0].status==='done');
+  expect(seen).toHaveLength(1);
+  expect(applied).toMatchObject(input.execution);
+  expect(s.agent(a.id).model).toBe('original');
+  expect(s.agent(a.id).effort).toBeUndefined();
+});
+it('atribui diretamente sem chamar o planejador, nem trocar de provedor', async () => {
+  const s = setup();
+  const a = s.createAgent(owner,{name:'Bia', role:'Revisora',provider:'codex-cli'});
+  const r = await mgr!.handle(owner,{text:'explique esse assunto',executor:'codex-cli',agentId:a.id,autoStart:false});
+  expect(r.tasks.map(t=>t.agentId)).toEqual([a.id]);
+  expect(seen).toHaveLength(0);
+  await expect(mgr!.handle(owner,{text:'abra o youtube',executor:'mixed'})).rejects.toThrow(/única CLI/);
 });

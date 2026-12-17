@@ -90,9 +90,9 @@ export function mountConnections(rpc:Rpc, notify:(message:string)=>void) {
     missing=[git&&!git.installed?'Git não encontrado (obrigatório).':'', needLogin.length?`Falta login em: ${needLogin.join(', ')} (botão Entrar em Integrações).`:'', !existing.length?`Nenhuma CLI de IA instalada (${notFound.join(', ')}).`:'', 'APIs precisam de chave e modelo no cofre.'].filter(Boolean).join(' ');
     // Keep the owner's choice; only move away from an option that is disabled (or gone).
     if(!exec.value||exec.selectedOptions[0]?.disabled){const first=[...exec.options].find(o=>!o.disabled);exec.value=first?.value??'';}
-    controls();
+    exec.dispatchEvent(new Event('change'));
     target.querySelectorAll<HTMLButtonElement>('[data-use]').forEach(b=>b.onclick=()=>{
-      exec.value=b.dataset.use!;controls();el<HTMLButtonElement>('[data-tab="building"]').click();el('#ask-text').focus();
+      exec.value=b.dataset.use!;exec.dispatchEvent(new Event("change"));el<HTMLButtonElement>('[data-tab="building"]').click();el('#ask-text').focus();
     });
     target.querySelectorAll<HTMLButtonElement>('[data-key]').forEach(b=>b.onclick=()=>void keyDialog(b.dataset.key as ProviderId).catch(e=>notify(e.message)));
     target.querySelectorAll<HTMLButtonElement>('[data-login]').forEach(b=>b.onclick=async()=>{

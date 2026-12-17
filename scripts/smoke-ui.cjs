@@ -189,6 +189,27 @@ async function main() {
     const after=await pixels();
     check('Reflexos acompanham o ponteiro',before[0]!==after[0]&&after[1]===0);
     await capture('sede');
+    await evaluate(() => {
+      const sel = document.querySelector('#ask-executor');
+      sel.value='codex-cli'; sel.dispatchEvent(new Event('change'));
+      document.querySelector('#tune').click();
+    });
+    check('Configurações de IA abertas',await until(()=>evaluate(()=>document.querySelector('#tuning').open)));
+    await capture('modelo');
+    check('Modelo e esforço aplicados à próxima missão',await evaluate(()=>{
+      const m=document.querySelector('#tune-model');
+      m.value='*'; m.dispatchEvent(new Event('change'));
+      document.querySelector('#custom-model').value='modelo-teste';
+      document.querySelector('#tune-effort').value='high';
+      document.querySelector('#tune-form').requestSubmit();
+      return document.querySelector('#tune').textContent.includes('modelo-teste · Alto');
+    }));
+    await evaluate(()=>{
+      document.querySelector('#ask-text').value='travou denovo porque';
+      document.querySelector('#ask').requestSubmit();
+    });
+    check('Pergunta de diagnóstico abre o relatório local',await evaluate(()=>!!document.querySelector('#diff[open] .diagnosis')) && d.svc.state.missions.length===1);
+    await evaluate(()=>document.querySelector('#diff').close());
     await click('#glass-mode');
     check('Modo opaco oculta o fundo',await evaluate(()=>getComputedStyle(document.querySelector('#optics')).display==='none'&&document.querySelector('#glass-mode').getAttribute('aria-pressed')==='false'));
     await capture('opaco');

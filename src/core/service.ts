@@ -225,6 +225,8 @@ export class Service {
     this.store.emit({ kind: 'permission', action: 'client_disconnected', measured: true, data: { provider, by: p.name } });
   }
 
+  hasDesktop(): boolean { return !!this.cfg.desk?.run; }
+
   adapterFor(provider: ProviderId): Adapter | undefined {
     return this.cfg.adapters[provider];
   }
@@ -541,11 +543,16 @@ export class Service {
   /** Delete missions for good (owner only): stops what still runs, then removes their tasks, sessions, approvals,
    *  decisions, reports, chat, events and working folder (the disposable repo and its copies). Agents stay.
    *  'all' also clears the general chat with the manager and the planner's scratch folders. */
-  async deleteMissions(p: Principal, ids: string[] | 'all'): Promise<{ deleted: number; events: number }> {
+  async deleteMissions(p: Principal, ids: string[] | 'all'): Promise<{ deleted: number; events: number; leftovers: string[] }> {
     assertCan(p, 'settings'); // the owner's history: never an AI client or an agent
     const all = ids === 'all';
     if (!all && (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string'))) throw new BadRequest('ids must be a list of mission ids');
     const targets = all ? this.state.missions.map((m) => m.id) : [...new Set(ids.map((id) => this.mission(id).id))];
+    if (targets.some(id => !/^ms_[a-z0-9_-]+$/i.test(id))) throw new BadRequest('Identificador de missão inválido.');
+    for (const folder of all ? ['workspaces','planner'] : ['workspaces']) {
+      const info = fs.lstatSync(path.join(this.store.dir,folder), {throwIfNoEntry:false});
+      if (info && (!info.isDirectory() || info.isSymbolicLink())) throw new BadRequest('Diretório externo de missões. Limpeza cancelada.');
+    }
     const set = new Set(targets);
     // 1. Stop everything first: running sessions write into the folders we are about to remove.
     for (const id of targets) {
@@ -591,7 +598,7 @@ export class Service {
       if (fs.existsSync(planner)) for (const d of fs.readdirSync(planner)) remove(path.join(planner, d));
     }
     this.store.emit({ kind: 'mission', action: 'deleted', measured: true, data: { count: targets.length, all, events, by: p.name, leftovers } });
-    return { deleted: targets.length, events };
+    return { deleted: targets.length, events, leftovers };
   }
 
   // ───────────────────────── tasks ─────────────────────────
@@ -771,7 +778,8 @@ export class Service {
   }
 
   private async runSession(m: Mission, t: Task, fullAccess = false): Promise<void> {
-    const agent = this.agent(t.agentId);
+    const profile = this.agent(t.agentId);
+    const agent = { ...profile, ...(m.plan?.executor === profile.provider ? m.plan.execution : undefined) };
     const adapter = this.cfg.adapters[agent.provider];
     const slug = agent.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     const sessionId = newId('ss');
@@ -832,7 +840,7 @@ export class Service {
       }
       s.status = 'running';
       this.store.save();
-      this.store.emit({ ...base, kind: 'session', action: 'started', measured: true, data: { provider: agent.provider, workdir, branch, simulated: s.simulated, fullAccess } });
+      this.store.emit({ ...base, kind: 'session', action: 'started', measured: true, data: { provider: agent.provider, model: agent.model, effort: agent.effort, speed: agent.speed, workdir, branch, simulated: s.simulated, fullAccess } });
       const prompt = this.composePrompt(m, t, agent, fullAccess);
       const outcome = await adapter.run({
         task: t,
@@ -874,6 +882,8 @@ export class Service {
       t.result = result;
       const deskDone = this.deskActs.get(s.id) ?? 0;
       const issue = deliveryIssue(t, result, deskDone);
+      const deskFailure = t.role === 'desktop' && !deskDone ? this.store.events({ taskId: t.id, limit: 100 })
+        .filter(e => e.sessionId === s.id && e.kind === 'desk' && e.data.ok === false).at(-1) : undefined;
       if (reason === 'paused') t.status = 'paused';
       else if (reason === 'cancelled') t.status = 'cancelled';
       else if (outcome.error || outcome.exitCode !== 0) {
@@ -882,7 +892,7 @@ export class Service {
         lastRuntimeError.set(agent.provider, t.error.slice(0, 160));
       } else if (issue) {
         t.status = 'failed';
-        t.error = issue;
+        t.error = deskFailure ? String(deskFailure.data.reason || ('Deskcrew não executou ' + deskFailure.data.command + '. Verifique se a janela está aberta e se o Windows permite controlá-la.')) : issue;
       } else {
         t.status = 'done';
         lastRuntimeError.delete(agent.provider);
@@ -907,7 +917,7 @@ export class Service {
   }
 
   private composePrompt(m: Mission, t: Task, a: AgentProfile, fullAccess = false): string {
-    const desktop = this.autonomy() && a.tools.includes('desk.full');
+    const desktop = fullAccess && this.autonomy() && a.tools.includes('desk.full');
     return [
       `Você é ${a.name}, ${a.role} numa equipe da JL CON.`,
       a.description ? `Sua função: ${a.description}` : '',
@@ -924,7 +934,7 @@ export class Service {
             '- {"command":"windows"} lista as janelas; {"command":"see","window":"<título>"} lê os controles de uma janela;',
             '- {"command":"click","window":"<título>","args":["Nome do controle"]}; {"command":"type","window":"<título>","args":["texto"]}; {"command":"key","args":["enter"]};',
             '- {"command":"wait","args":["texto que deve aparecer"]}. Outros comandos: scroll, select, set, focus, close, shot, apps.',
-            'Se a primeira chamada responder que a autorização está pendente, aguarde alguns segundos e tente de novo. Confira o resultado com "see" antes de terminar.',
+            'A autorização para esta missão já foi concedida na JL CON. Use desktop_act diretamente. Não use outro MCP de navegador. Se houver recusa, pare e informe o motivo. Confira o resultado com see antes de terminar.',
           ].join('\n')
         : '',
       a.tools.includes('jlcon.delegate') ? 'Se precisar dividir o trabalho, use a ferramenta MCP jlcon (assign_task) dentro dos limites da missão.' : '',

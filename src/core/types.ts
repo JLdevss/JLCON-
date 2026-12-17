@@ -1,3 +1,4 @@
+import type { Execution } from './execution.js';
 // Normalized domain model for JL CON.
 // Every adapter (CLI, API, desktop control) reports JlEvents with the same shape.
 
@@ -42,7 +43,7 @@ export interface AgentLook {
   pants?: string;
 }
 
-export interface AgentProfile {
+export interface AgentProfile extends Execution {
   id: string;
   name: string;
   role: string; // cargo
@@ -52,7 +53,6 @@ export interface AgentProfile {
   color: string; // #rrggbb — also the Deskcrew cursor identity colour
   look?: AgentLook;
   provider: ProviderId;
-  model?: string;
   tools: AgentTool[];
   /** Tools held before "Autonomia total" widened them; restored when the owner turns it off. */
   toolsBeforeAutonomy?: AgentTool[];
@@ -200,6 +200,8 @@ export interface ChatMessage {
 }
 
 export interface MissionPlan {
+  execution?: Execution;
+  agentId?: string;
   request: string;
   planner: ProviderId;
   simulated: boolean; // true = rule-based planner, no AI

@@ -23,7 +23,7 @@ it('não usa o provedor para confirmações ou dúvidas sobre entregas e não mu
   const svc = new Service(new Store(home), { adapters: { 'codex-cli': { id: 'codex-cli', simulated: false, run } } });
   const mgr = new Manager(svc);
   try {
-    for (const text of ['OK!', 'Sim', 'Cadê os arquivos?', 'onde ta o relatorio e os arquivos'])
+    for (const text of ['OK!', 'Sim', 'porque deu erro', 'travou denovo porque', 'por que falhou?', 'Cadê os arquivos?', 'onde ta o relatorio e os arquivos'])
       await expect(mgr.handle(owner, { text, executor: 'codex-cli' })).rejects.toThrow(/missão/i);
     expect(run).not.toHaveBeenCalled();
     await expect(mgr.handle(owner, { text: 'Crie um arquivo', executor: 'codex-cli' })).rejects.toThrow(/cota/i);

@@ -1,4 +1,5 @@
-import { executorSelection, localRequest } from './manager-input.js';
+import { executionOptions, type Execution } from './execution.js';
+import { desktopRequest, executorSelection, localRequest } from './manager-input.js';
 // Gerente Geral — the owner's single entry point.
 // Turns one natural-language message into a plan (tasks + dependencies), assigns each task to the agent
 // whose role and existing permissions fit, watches for stuck agents and proposes reassignment (never
@@ -35,17 +36,7 @@ export const ROLES: Record<RoleKey, { label: string; match: RegExp; tools: Agent
  * "Use o Deskcrew e abra o Brave no YouTube", "clique em…", "digite no bloco de notas": work on the owner's screen,
  * not code. Becomes ONE desktop task (no tests, no files). Asking for an app to be *built* is not a desktop request.
  */
-export function desktopRequest(text: string): boolean {
-  const m = norm(text).trim();
-  // Asked by name: "use o deskcrew…", "com o descrew…".
-  if (/\b(use|usa|usando|usar|com|pelo|via)( o)? (desk ?crew|descrew)\b/.test(m)) return true;
-  // Anything that sounds like building or changing software goes to the normal (coding) plan.
-  if (/\b(bug|erro|corrij\w*|corrig\w*|consert\w*|botao|teste\w*|layout|codigo|funcao|componente|implement\w*|adicion\w*|refator\w*|performance|otimiz\w*|modal|css|html|api|endpoint|commit|deploy|build|crie|criar|cria|desenvolv\w*|program\w*|construa|escreva|integr\w*|aplicativo|site|sistema|script|extensao|deskcrew|descrew)\b/.test(m)) return false;
-  // Otherwise only an order to do something on this PC: it starts with the action ("abra o Brave…", "quero que você abra…").
-  const s = m.replace(/^((por favor|pf|ei|oi|gerente|kai)[,!]?\s+|(quero|preciso) que (voce )?|(voce )?(pode|poderia|consegue)\s+)*/, '');
-  if (!/^(abr[ae]|abrir|clique|clica|clicar|digite|digita|feche|fecha|fechar|toque|toca|tocar|coloque|coloca|acesse|acessa|entre|entra|controle|controla)\b/.test(s)) return false;
-  return /\b(brave|chrome|edge|firefox|navegador|youtube|spotify|discord|whatsapp|bloco de notas|notepad|calculadora|explorador|janela|desktop|computador|pc)\b/.test(s);
-}
+export { desktopRequest } from './manager-input.js';
 
 export interface PlannedTask {
   key: string;
@@ -136,14 +127,14 @@ Não leia nem altere arquivos. Pedido do dono:
 ${message}`;
 
 /** AI planner: asks the chosen CLI (user's own account) for a JSON plan. Throws on any failure. */
-export async function aiPlan(svc: Service, provider: ProviderId, message: string): Promise<PlannedTask[]> {
+export async function aiPlan(svc: Service, provider: ProviderId, message: string, execution?: Execution): Promise<PlannedTask[]> {
   const adapter = svc.adapterFor(provider);
   if (!adapter || adapter.simulated) throw new Error(`sem adaptador de IA para ${provider}`);
   const dir = path.join(svc.store.dir, 'planner', newId('pl'));
   await createDisposableRepo(dir, { 'README.md': 'Pasta vazia do planejador.\n' });
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 180000);
-  const fakeAgent: AgentProfile = { id: 'manager', name: 'Gerente Geral', role: 'Gerente', description: '', story: '', avatar: 'GG', color: '#ffb020', provider, tools: [], floor: '', createdBy: 'system', createdAt: now(), updatedAt: now() };
+  const fakeAgent: AgentProfile = { ...execution, id: 'manager', name: 'Gerente Geral', role: 'Gerente', description: '', story: '', avatar: 'GG', color: '#ffb020', provider, tools: [], floor: '', createdBy: 'system', createdAt: now(), updatedAt: now() };
   const fakeTask = { id: newId('plan'), missionId: '', agentId: 'manager', title: 'plano', prompt: '', dependsOn: [], depth: 0, status: 'running', createdBy: 'manager', createdAt: now() } as Task;
   try {
     const out = await adapter.run({ task: fakeTask, agent: fakeAgent, workdir: dir, prompt: PLAN_PROMPT(message), signal: ctl.signal, onEvent: () => {}, secret: svc.secretReader(provider) });
@@ -273,11 +264,13 @@ export class Manager {
   }
 
   /** "Use o Deskcrew e abra…": one task on the owner's screen, done by one AI agent with its own cursor. */
-  private async handleDesktop(p: Principal, text: string, executor: ProviderId, request: ChatMessage) {
+  private async handleDesktop(p: Principal, text: string, executor: ProviderId, request: ChatMessage, execution: Execution, selected?: AgentProfile) {
     if (!this.svc.autonomy())
       throw new Error('Para eu mexer no seu computador, ligue “Autonomia total” (e “Aceitar tudo”, se não quiser aprovar cada missão). Nenhuma missão criada.');
     if (TEXT_PROVIDERS.has(executor) || executor === 'simulated' || (executor === 'gemini-cli' && !(await this.svc.hasSecret('gemini-api-key'))))
       throw new Error('Esse pedido precisa de uma IA com ferramentas: Codex, Claude ou Gemini com chave no cofre. Nenhuma missão criada.');
+    if (!this.svc.hasDesktop()) throw new Error('Deskcrew indisponível. Confira a instalação em Integrações antes de iniciar a missão.');
+    if (selected && !hasTools(selected, ROLES.desktop.tools)) throw new Error('Este agente não tem acesso ao desktop. Escolha outro agente ou a equipe automática.');
     this.svc.state.chat.push(request);
     const mission = await this.svc.createMission(p, {
       title: short(text, 60),
@@ -286,14 +279,14 @@ export class Manager {
       seed: { 'README.md': `# Operação no desktop\n\n${text}\n` },
       limits: { maxParallelSessions: 1 },
     });
-    mission.plan = { request: text, planner: executor, simulated: false, note: 'Pedido no desktop: uma tarefa, feita com o Deskcrew pelo cursor do agente.', executor };
+    mission.plan = { execution, agentId: selected?.id, request: text, planner: executor, simulated: false, note: 'Pedido no desktop: uma tarefa, feita com o Deskcrew pelo cursor do agente.', executor };
     request.missionId = mission.id;
-    const { agent } = this.ensureAgent(p, 'desktop', executor);
+    const agent = selected ?? this.ensureAgent(p, 'desktop', executor).agent;
     const task = this.svc.assignTask(p, {
       missionId: mission.id,
       agentId: agent.id,
       title: short(text, 60),
-      prompt: `${text}\n\nFaça isso na tela do dono usando a ferramenta desktop_act. Não crie arquivos: o resultado é o que acontece na tela. No final, diga em uma frase o que ficou aberto ou feito.`,
+      prompt: `${text}\n\nFaça isso na tela do dono usando a ferramenta desktop_act. Não crie arquivos: o resultado é o que acontece na tela. Verifique a janela final. Para vídeo, verifique se a reprodução iniciou e o tempo avançou. Se não puder confirmar, informe a limitação sem declarar sucesso.`,
       dependsOn: [],
       role: 'desktop',
       requiredTools: ROLES.desktop.tools,
@@ -312,16 +305,20 @@ export class Manager {
   }
 
   /** One message from the owner → plan → mission → assignments → start. */
-  async handle(p: Principal, input: { text: string; executor?: ProviderId | 'mixed'; providers?: ProviderId[]; planner?: ProviderId | 'auto'; maxParallel?: number; autoStart?: boolean }) {
+  async handle(p: Principal, input: { text: string; execution?: Execution; agentId?: string; executor?: ProviderId | 'mixed'; providers?: ProviderId[]; planner?: ProviderId | 'auto'; maxParallel?: number; autoStart?: boolean }) {
     assertCan(p, 'mission.create');
     const text = input.text?.trim();
     if (!text) throw new Error('mensagem vazia');
     if (executorSelection(text)) throw new Error('Escolha o executor em “Executar com” ou informe --executor junto com a tarefa. Nenhuma missão criada.');
     const local = localRequest(text);
+    if (local === 'diagnosis') throw new Error('Consulte o erro no relatório da missão anterior. Nenhuma nova missão foi criada.');
     if (local === 'ack') throw new Error('Nenhuma missão criada. Use os botões da proposta ou descreva a tarefa.');
     if (local === 'delivery') throw new Error('Consulte a missão existente no painel de entregas ou use jlcon report <id>. Nenhuma nova missão foi criada.');
     // Mixed: tasks are spread over every ready AI (or the list given); each AI works with its own team.
     const mixed = input.executor === 'mixed';
+    const desktop = desktopRequest(text);
+    if (mixed && desktop) throw new Error('Para controlar o desktop, escolha uma única CLI em Executar com.');
+    if (mixed && (input.agentId || input.execution)) throw new Error('A equipe mista usa os perfis de cada CLI.');
     const team = mixed ? (await this.readyProviders()).filter((pv) => !input.providers?.length || input.providers.includes(pv)) : [];
     if (mixed && team.length < 2) throw new Error('A equipe mista precisa de duas CLIs prontas. Confira os logins em Integrações.');
     // No executor given (jlcon ask / MCP without --executor): the first AI that is ready on this computer.
@@ -332,7 +329,25 @@ export class Manager {
     if (input.planner === 'simulated' && executor !== 'simulated') throw new Error('O planejador por regras não está disponível: o plano é feito pela própria IA escolhida.');
     const providerFor = (i: number): ProviderId => (mixed ? team[i % team.length] : executor);
     const request: ChatMessage = { id: newId('msg'), ts: now(), from: 'owner', author: p.name, text };
-    if (!mixed && desktopRequest(text)) return this.handleDesktop(p, text, executor, request);
+    const execution = executionOptions(executor, input.execution);
+    const selected = input.agentId ? this.svc.agent(input.agentId) : undefined;
+    if (selected && selected.provider !== executor) throw new Error('O agente não pertence à IA escolhida.');
+    if (desktop) return this.handleDesktop(p, text, executor, request, execution, selected);
+    if (selected) {
+      const writes = /\b(crie|salve|grave|gere|edite|implemente|corrija|refatore|desenvolva)\b/i.test(text) && /\b(arquivos?|site|html|app|script|projeto|código|codigo|sistema|programa|página|pagina|testes?|pdf|zip)\b|\.\w{1,6}\b/i.test(text);
+      if (writes && !selected.tools.includes('fs.write')) throw new Error('O agente escolhido precisa de permissão para gravar arquivos.');
+      const mission = await this.svc.createMission(p, { title: short(text,60), goal: text, seed: { 'README.md': text }, floor: selected.floor });
+      const plan: MissionPlan = { request: text, planner: executor, executor, execution, agentId: selected.id, simulated: executor === 'simulated', note: 'Atribuição direta ao agente escolhido.' };
+      mission.plan = plan;
+      request.missionId = mission.id;
+      this.svc.state.chat.push(request);
+      const task = this.svc.assignTask(p, { missionId: mission.id, agentId: selected.id, title: short(text,60), prompt: text,
+        role: writes ? 'implementacao' : 'direta', requiredTools: writes ? ['fs.write'] : [], dependsOn: [], rationale: 'Agente escolhido pelo dono.' });
+      this.say(selected.name + ' recebeu sua solicitação.', mission.id);
+      if (input.autoStart !== false) this.svc.startMission(p, mission.id);
+      this.svc.store.save();
+      return { mission, plan, tasks: [task] };
+    }
     this.svc.state.chat.push(request);
 
     // 1) plan
@@ -351,7 +366,7 @@ export class Manager {
     const plannerProvider = input.planner === 'auto' || input.planner === undefined ? (executor === 'simulated' ? undefined : executor) : input.planner === 'simulated' ? undefined : input.planner;
     if (plannerProvider && !textOnly) {
       try {
-        const ai = await aiPlan(this.svc, plannerProvider, text);
+        const ai = await aiPlan(this.svc, plannerProvider, text, plannerProvider === executor ? execution : undefined);
         tasks = ai.map((t) => ({ ...t, script: executor === 'simulated' ? rules.tasks.find((r) => r.role === t.role)?.script : undefined }));
         plan = { request: text, planner: plannerProvider, simulated: false, note: `plano feito por ${plannerProvider} (sua conta)`, executor };
       } catch (e) {
@@ -378,6 +393,7 @@ export class Manager {
       testCommand: rules.testCommand,
       limits: { maxParallelSessions: input.maxParallel ?? Math.max(4, parallel) },
     });
+    if (!mixed) plan.execution = execution;
     mission.plan = plan;
     request.missionId = mission.id;
 
@@ -431,6 +447,8 @@ export class Manager {
   }
 
   propose(t: Task, reason: string): Proposal | undefined {
+    // Never repeat a desktop action or switch a specifically chosen agent behind the owner's back.
+    if (t.role === 'desktop' || this.svc.mission(t.missionId).plan?.agentId) return;
     if (this.svc.state.proposals.some((x) => x.taskId === t.id && x.status === 'pending')) return;
     const from = this.svc.agent(t.agentId);
     // A task role written by hand (or by an agent) may not be one of ROLES; fall back to the agent's role.

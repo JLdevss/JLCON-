@@ -1,3 +1,4 @@
+import { cliTuning } from '../core/execution.js';
 import { redact } from '../core/store.js';
 import type { Adapter, AdapterEvent, RunContext, RunOutcome } from './types.js';
 import { runJsonl } from './process.js';
@@ -75,6 +76,7 @@ export const claudeAdapter: Adapter = {
     } else if (!full) args.push('--safe-mode');
     if (allow.length) args.push('--allowedTools', allow.join(','));
     if (ctx.agent.model) args.push('--model', ctx.agent.model);
+    args.push(...cliTuning('claude-code', ctx.agent));
     let session: string | undefined, hint: string | undefined;
     let summary = '', failure = false, received = false;
     let usage: Record<string, number> | undefined;
