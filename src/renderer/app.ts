@@ -80,6 +80,49 @@ $('#btn-start').addEventListener('click', () => currentMission && act(() => rpc(
 $('#btn-pause').addEventListener('click', () => currentMission && act(() => rpc('pauseMission', { id: currentMission })));
 $('#btn-cancel').addEventListener('click', () => currentMission && confirm('Cancelar a missão? Sessões são encerradas e controles de desktop revogados.') && act(() => rpc('cancelMission', { id: currentMission })));
 $('#max-par').addEventListener('change', (e) => currentMission && act(() => rpc('updateLimits', { id: currentMission, limits: { maxParallelSessions: Number((e.target as HTMLInputElement).value) } })));
+$('#btn-clean').addEventListener('click', () => showCleanup());
+
+// ───────── apagar missões antigas (uma por uma ou todas) ─────────
+const MISSION_LABEL: Record<string, string> = { running: 'Em execução', paused: 'Pausada', cancelled: 'Cancelada', draft: 'Rascunho', failed: 'Falhou', done: 'Concluída' };
+function showCleanup() {
+  const box = $('#diff-body');
+  const list = [...missions].reverse(); // newest first
+  const when = (iso: string) => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  box.innerHTML = '<h3>Apagar missões</h3>' +
+    '<p class="note">Apaga a missão, a conversa com o gerente sobre ela, as entregas, os relatórios e os eventos. ' +
+    'Os agentes continuam na equipe. Não dá para desfazer.</p>' +
+    (list.length
+      ? '<ul class="cleanup-list">' + list.map((m) =>
+          '<li><span class="cleanup-title">' + esc(m.title) + '</span>' +
+          '<span class="pill ' + esc(m.status) + '">' + esc(MISSION_LABEL[m.status] ?? m.status) + '</span>' +
+          '<span class="cleanup-date">' + esc(when(m.createdAt)) + '</span>' +
+          '<button class="small danger" data-del="' + esc(m.id) + '" aria-label="Apagar ' + esc(m.title) + '">Apagar</button></li>').join('') + '</ul>' +
+        '<button id="clean-all" class="danger">Apagar todas (' + list.length + ') e a conversa com o gerente</button>'
+      : '<p>Nenhuma missão. Está tudo limpo.</p>');
+  box.querySelectorAll<HTMLButtonElement>('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    const m = missions.find((x) => x.id === b.dataset.del);
+    if (!m) return;
+    const live = m.status === 'running' ? ' Ela está em execução: as sessões são encerradas antes.' : '';
+    if (!confirm('Apagar a missão "' + m.title + '"?' + live + ' Não dá para desfazer.')) return;
+    b.disabled = true;
+    const r = await act(() => rpc('deleteMissions', { ids: [m.id] }));
+    if (r) toast('Missão apagada.');
+    showCleanup();
+  }));
+  box.querySelector<HTMLButtonElement>('#clean-all')?.addEventListener('click', async (e) => {
+    const running = list.filter((m) => m.status === 'running').length;
+    const msg = 'Apagar TODAS as ' + list.length + ' missões e a conversa inteira com o gerente?' +
+      (running ? '\n' + running + ' em execução serão encerradas antes.' : '') +
+      '\nOs agentes continuam. Não dá para desfazer.';
+    if (!confirm(msg)) return;
+    (e.currentTarget as HTMLButtonElement).disabled = true;
+    const r = await act(() => rpc('deleteMissions', { all: true }));
+    if (r) toast('Tudo apagado. A JL CON está zerada.');
+    showCleanup();
+  });
+  const dlg = $<HTMLDialogElement>('#diff');
+  if (!dlg.open) dlg.showModal();
+}
 // ───────── Gerente Geral (single chat) ─────────
 let chatCount = -1;
 let pendingProps: { id: string; taskId: string; fromAgentId: string; toAgentId?: string; reason: string; status: string }[] = [];

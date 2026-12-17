@@ -142,6 +142,35 @@ export class Store {
     return ev;
   }
 
+  /** Drop events for good, from memory and from events.jsonl (the owner deleted what they belong to).
+   *  Lines that can't be parsed are kept: never hide history that isn't ours to judge. */
+  forgetEvents(match: (e: JlEvent) => boolean): number {
+    const before = this.recent.length;
+    this.recent = this.recent.filter((e) => !match(e));
+    let dropped = before - this.recent.length;
+    if (fs.existsSync(this.eventsFile)) {
+      const lines = fs.readFileSync(this.eventsFile, 'utf8').split('\n').filter((l) => l.trim());
+      const keep = lines.filter((line) => {
+        try {
+          return !match(JSON.parse(line));
+        } catch {
+          return true;
+        }
+      });
+      dropped = Math.max(dropped, lines.length - keep.length);
+      if (keep.length !== lines.length) this.writeAtomic(this.eventsFile, keep.map((l) => l + '\n').join(''));
+    }
+    return dropped;
+  }
+
+  /** Save, and make the backup copy match too, so deleted data doesn't survive in state.backup.json. */
+  saveClean(): void {
+    const next = JSON.stringify(this.state, null, 2);
+    this.writeAtomic(this.stateFile, next);
+    this.writeAtomic(this.backupFile, next);
+    this.committed = next;
+  }
+
   events(filter: { missionId?: string; agentId?: string; taskId?: string; since?: string; limit?: number } = {}): JlEvent[] {
     let out = this.recent;
     if (filter.missionId) out = out.filter((e) => e.missionId === filter.missionId);

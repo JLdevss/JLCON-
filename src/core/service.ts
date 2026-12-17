@@ -538,6 +538,62 @@ export class Service {
     return m;
   }
 
+  /** Delete missions for good (owner only): stops what still runs, then removes their tasks, sessions, approvals,
+   *  decisions, reports, chat, events and working folder (the disposable repo and its copies). Agents stay.
+   *  'all' also clears the general chat with the manager and the planner's scratch folders. */
+  async deleteMissions(p: Principal, ids: string[] | 'all'): Promise<{ deleted: number; events: number }> {
+    assertCan(p, 'settings'); // the owner's history: never an AI client or an agent
+    const all = ids === 'all';
+    if (!all && (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string'))) throw new BadRequest('ids must be a list of mission ids');
+    const targets = all ? this.state.missions.map((m) => m.id) : [...new Set(ids.map((id) => this.mission(id).id))];
+    const set = new Set(targets);
+    // 1. Stop everything first: running sessions write into the folders we are about to remove.
+    for (const id of targets) {
+      for (const t of this.state.tasks.filter((x) => x.missionId === id)) {
+        const r = this.running.get(t.id);
+        if (r) ((r.reason = 'cancelled'), r.abort.abort());
+        if (!['done', 'failed', 'cancelled'].includes(t.status)) t.status = 'cancelled';
+      }
+      const m = this.mission(id);
+      if (m.status !== 'done' && m.status !== 'failed') m.status = 'cancelled';
+      this.tokens.revokeWhere((pr) => pr.missionId === id);
+    }
+    const busy = () => this.state.tasks.some((t) => set.has(t.missionId) && this.running.has(t.id));
+    for (let i = 0; i < 300 && busy(); i++) await new Promise((r) => setTimeout(r, 100));
+    if (busy()) throw new BadRequest('uma sessão ainda está encerrando; tente apagar de novo em alguns segundos');
+    // 2. Remove every record that belongs to these missions.
+    const taskIds = new Set(this.state.tasks.filter((t) => set.has(t.missionId)).map((t) => t.id));
+    const st = this.state;
+    st.missions = st.missions.filter((m) => !set.has(m.id));
+    st.tasks = st.tasks.filter((t) => !set.has(t.missionId));
+    st.sessions = st.sessions.filter((s) => !set.has(s.missionId));
+    st.grants = st.grants.filter((g) => !set.has(g.missionId));
+    st.proposals = st.proposals.filter((x) => !set.has(x.missionId));
+    st.reports = st.reports.filter((r) => !set.has(r.missionId));
+    st.chat = all ? [] : st.chat.filter((c) => !c.missionId || !set.has(c.missionId));
+    for (const id of taskIds) this.settleHold.delete(id);
+    const events = this.store.forgetEvents(
+      (e) => (!!e.missionId && set.has(e.missionId)) || (!!e.taskId && taskIds.has(e.taskId)) || (all && e.action === 'manager_message'),
+    );
+    this.store.saveClean();
+    // 3. Their folders. A file Windows still holds is retried; what can't go now is listed for the owner.
+    const leftovers: string[] = [];
+    const remove = (dir: string) => {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+      } catch {
+        leftovers.push(dir);
+      }
+    };
+    for (const id of targets) remove(path.join(this.store.dir, 'workspaces', id));
+    if (all) {
+      const planner = path.join(this.store.dir, 'planner');
+      if (fs.existsSync(planner)) for (const d of fs.readdirSync(planner)) remove(path.join(planner, d));
+    }
+    this.store.emit({ kind: 'mission', action: 'deleted', measured: true, data: { count: targets.length, all, events, by: p.name, leftovers } });
+    return { deleted: targets.length, events };
+  }
+
   // ───────────────────────── tasks ─────────────────────────
 
   task(id: string): Task {

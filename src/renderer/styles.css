@@ -284,3 +284,9 @@ button:disabled,input:disabled { opacity:.48; cursor:default; }
 /* "Autonomia total": stronger colour than "Aceitar tudo" (it gives more power). */
 .accept-all.autonomy.on { background: #4a0f14; border-color: #ff4d5e; color: #ffd0d5; font-weight: 700; }
 .autonomy-banner { border-color: #ff4d5e; }
+/* "Apagar missões": one row per mission, newest first */
+.cleanup-list { list-style:none; padding:0; margin:10px 0 14px; max-height:min(52vh, 460px); overflow:auto; border:1px solid var(--line); border-radius:10px; }
+.cleanup-list li { display:grid; grid-template-columns:minmax(0,1fr) auto auto auto; gap:10px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--line); }
+.cleanup-list li:last-child { border-bottom:0; }
+.cleanup-title { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cleanup-date { color:var(--muted); font-size:12px; white-space:nowrap; }

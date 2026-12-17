@@ -54,6 +54,8 @@ export function makeRpc(svc: Service, mgr?: Manager, opts: { mcpEnv?: Record<str
     startMission: (p, a) => svc.startMission(p, a.id),
     pauseMission: (p, a) => svc.pauseMission(p, a.id),
     cancelMission: (p, a) => svc.cancelMission(p, a.id),
+    // Owner only (the service checks it). Not offered over MCP: an AI never erases the owner's history.
+    deleteMissions: (p, a) => svc.deleteMissions(p, a.all === true ? 'all' : a.ids),
     updateLimits: (p, a) => svc.updateLimits(p, a.id, a.limits ?? {}),
     assignTask: (p, a) => svc.assignTask(p, { ...a, missionId: a.missionId ?? p.missionId } as never),
     reassignTask: (p, a) => svc.reassignTask(p, a.id, a.agentId),
