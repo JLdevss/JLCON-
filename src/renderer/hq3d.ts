@@ -760,7 +760,8 @@ function reception(g: THREE.Group) {
     box(3.4, 0.83, 0.9, '#674936', 0, 0.55, 0),
     panel(3.58, 0.11, 1.04, concreteFinish('#fffaf4'), 0, 1.02, 0),
     box(3.32, 0.045, 0.05, ACCENT, 0, 0.92, 0.49, GLOW),
-    panel(0.9, 1.1, 1.06, concreteFinish('#f8f6f1'), 1.25, 0.56, 0),
+    // End cap stands 3 cm proud of the wooden body so the two side faces never z-fight.
+    panel(0.94, 1.1, 1.06, concreteFinish('#f8f6f1'), 1.26, 0.56, 0),
     box(0.36, 0.04, 0.24, STEEL, -0.86, 1.09, 0),
     box(0.08, 0.14, 0.08, STEEL, -0.86, 1.16, 0),
     box(0.6, 0.34, 0.05, '#222c35', -0.86, 1.28, 0.06).rotateY(0.22).rotateX(0.36),
