@@ -1,5 +1,6 @@
+import { mountTuning } from './tuning.js';
 import { installGlass } from './glass.js';
-import { executorSelection, localRequest } from '../core/manager-input.js';
+import { desktopRequest, executorSelection, explainMission, localRequest } from '../core/manager-input.js';
 import type { AgentProfile, DeskGrant, JlEvent, Mission, Task } from '../core/types.js';
 import type { AgentMetrics } from '../core/service.js';
 import { mountConnections, type VaultBridge } from './connections.js';
@@ -10,7 +11,7 @@ import { DEFAULT_FLOOR_MODE, homeMission, planBuilding, statusLine, type Buildin
 
 declare global {
   interface Window {
-    jlcon?: { vault?: VaultBridge; pickFolders?: ()=>Promise<string[]>; rpc: <T = unknown>(method: string, params?: unknown) => Promise<T> };
+    jlcon?: { voice?:(text:string)=>Promise<ArrayBuffer|null>; dictate?:()=>Promise<boolean>; vault?: VaultBridge; pickFolders?: ()=>Promise<string[]>; rpc: <T = unknown>(method: string, params?: unknown) => Promise<T> };
     __jl?: unknown;
   }
 }
@@ -35,6 +36,29 @@ let missions: Mission[] = [];
 let metrics: AgentMetrics[] = [];
 let progress: { mission: Mission; tasks: Task[]; grants: DeskGrant[] }[] = [];
 let currentMission = '';
+let startingProject = false, talkOnly = false, sending = false;
+const field = $<HTMLTextAreaElement>('#ask-text');
+function composeMode() {
+  $('#chat-only').setAttribute('aria-pressed',String(talkOnly));
+  $('#chat-only').classList.toggle('on',talkOnly);
+  field.placeholder=talkOnly?'Converse sem criar tarefas…':currentMission?'Continue neste projeto…':'Descreva o novo projeto…';
+}
+$('#chat-only').onclick=()=>{talkOnly=!talkOnly;composeMode();field.focus();};
+$('#new-project').onclick=()=>{
+  if (sending) return;
+  startingProject=true;currentMission='';talkOnly=false;closeReport();showSide('manager');composeMode();
+  renderMissionBar();renderDeliveries();void refresh();field.focus();
+};
+field.oninput=()=>{field.style.height='auto';field.style.height=Math.min(88,field.scrollHeight)+'px';};
+$('#mic').onclick=async()=>{
+  if (!sessionStorage.getItem('voice-consent')) {
+    if (!confirm('Abrir o ditado do Windows? Ele usa o microfone e pode processar sua fala online. Revise o texto antes de enviar.')) return;
+    sessionStorage.setItem('voice-consent','yes');
+  }
+  stopSpeech();field.focus();
+  const ok=await window.jlcon?.dictate?.().catch(()=>false);
+  toast(ok?'Fale no painel do Windows. Revise o texto e clique em Enviar.':'Com o campo selecionado, pressione Windows + H para ditar.');
+};
 
 
 function toast(msg: string) {
@@ -75,12 +99,52 @@ function showSide(name: string) {
 }
 
 // ───────── mission controls ─────────
-$('#mission').addEventListener('change', (e) => ((currentMission = (e.target as HTMLSelectElement).value), void refresh()));
+$('#mission').addEventListener('change',e=>{
+  currentMission=(e.target as HTMLSelectElement).value; startingProject=!currentMission;closeReport();composeMode();void refresh();
+});
 $('#btn-start').addEventListener('click', () => currentMission && act(() => rpc('startMission', { id: currentMission })));
 $('#btn-pause').addEventListener('click', () => currentMission && act(() => rpc('pauseMission', { id: currentMission })));
 $('#btn-cancel').addEventListener('click', () => currentMission && confirm('Cancelar a missão? Sessões são encerradas e controles de desktop revogados.') && act(() => rpc('cancelMission', { id: currentMission })));
 $('#max-par').addEventListener('change', (e) => currentMission && act(() => rpc('updateLimits', { id: currentMission, limits: { maxParallelSessions: Number((e.target as HTMLInputElement).value) } })));
+$('#btn-clean').addEventListener('click', () => showCleanup());
+
+// ───────── apagar missões antigas (uma por uma ou todas) ─────────
+const MISSION_LABEL: Record<string, string> = { running: 'Em execução', paused: 'Pausada', cancelled: 'Cancelada', draft: 'Rascunho', failed: 'Falhou', done: 'Concluída' };
+function showCleanup() {
+  const box=$('#diff-body'), dlg=$<HTMLDialogElement>('#diff');
+  const list=[...missions].reverse();
+  box.innerHTML='<h3>Excluir projetos</h3><p class="note">Selecione um ou mais projetos. As conversas, arquivos internos e relatórios serão removidos. Seus agentes e arquivos já exportados ficam.</p>'+
+    '<div class="bulk-row"><input type="search" id="find-project" placeholder="Buscar pelo nome" aria-label="Buscar pelo nome"><button id="pick-done" class="small">Marcar concluídos</button></div>'+
+    '<ul class="cleanup-list">'+list.map(m=>'<li><label><input type="checkbox" value="'+esc(m.id)+'"><span class="cleanup-title">'+esc(m.title)+'</span></label>'+
+    '<span class="pill '+esc(m.status)+'">'+esc(MISSION_LABEL[m.status])+'</span><span class="cleanup-date">'+new Date(m.createdAt).toLocaleDateString('pt-BR')+'</span></li>').join('')+'</ul>'+
+    '<div class="bulk-row"><button id="clean-selected" class="danger" disabled>Excluir selecionados</button><button id="clean-all" class="small">Apagar todo o histórico</button></div>';
+  const boxes=[...box.querySelectorAll<HTMLInputElement>('.cleanup-list input')];
+  const chosen=()=>boxes.filter(b=>b.checked).map(b=>b.value);
+  const button=$<HTMLButtonElement>('#clean-selected');
+  const sync=()=>{button.disabled=!chosen().length;button.textContent='Excluir selecionados ('+chosen().length+')';};
+  for (const b of boxes) b.onchange=sync;
+  const search=$<HTMLInputElement>('#find-project');
+  search.oninput=()=>boxes.forEach((b,i)=>{b.closest('li')!.hidden=!list[i].title.toLowerCase().includes(search.value.trim().toLowerCase());});
+  $('#pick-done').onclick=()=>{boxes.forEach((b,i)=>{if(!b.closest('li')!.hidden && list[i].status==='done') b.checked=true;});sync();};
+  const remove=async(all:boolean)=>{
+    const ids=all?list.map(m=>m.id):chosen();
+    const targets=list.filter(m=>ids.includes(m.id));
+    const names=targets.slice(0,5).map(m=>'• '+m.title).join('\n');
+    const running=targets.filter(m=>m.status==='running').length;
+    if(!confirm((all?'Apagar TODO o histórico, inclusive a conversa geral?':'Excluir os projetos selecionados ('+ids.length+')?')+'\n'+names+
+      (targets.length>5?'\nE mais '+(targets.length-5)+' projetos.':'')+(running?'\nSessões em execução serão encerradas.':'')+'\nNão dá para desfazer.'))return;
+    button.disabled=true;$<HTMLButtonElement>('#clean-all').disabled=true;
+    if (ids.includes(currentMission)) closeReport();
+    const r=await act(()=>rpc<{leftovers?:string[]}>('deleteMissions',all?{all:true}:{ids}));
+    if(r){dlg.close();toast(r.leftovers?.length?'Histórico removido. Há pastas em uso. Consulte os eventos.':'Histórico atualizado. Agentes preservados.');}
+    else showCleanup();
+  };
+  button.onclick=()=>void remove(false);
+  $('#clean-all').onclick=()=>void remove(true);
+  if (!dlg.open) dlg.showModal();
+}
 // ───────── Gerente Geral (single chat) ─────────
+const tuning = mountTuning(() => agents, () => rpc('codexModels'));
 let chatCount = -1;
 let pendingProps: { id: string; taskId: string; fromAgentId: string; toAgentId?: string; reason: string; status: string }[] = [];
 let chatMission = '';
@@ -89,7 +153,7 @@ $('#ask').addEventListener('submit', async (e) => {
   const text = $<HTMLTextAreaElement>('#ask-text').value.trim();
   if (!text) return;
   const selection = executorSelection(text);
-  if (selection) {
+  if (!talkOnly && selection) {
     const selector = $<HTMLSelectElement>('#ask-executor');
     const option = [...selector.options].find(o => o.value === selection);
     if (!option || option.disabled) {
@@ -102,9 +166,17 @@ $('#ask').addEventListener('submit', async (e) => {
     $<HTMLTextAreaElement>('#ask-text').value = '';
     return;
   }
-  const intent = localRequest(text);
+  const intent = talkOnly ? undefined : localRequest(text);
   if (intent) {
-    if (intent === 'delivery') showDeliveryReport();
+    if (intent === 'diagnosis') {
+      // Older versions turned follow-up questions into empty missions. Prefer the original incident.
+      const chosen = missions.find(m => m.id === currentMission);
+      if (chosen && localRequest(chosen.goal) === 'diagnosis') {
+        const original = missions.slice(0, missions.indexOf(chosen)).reverse().find(m => localRequest(m.goal) !== 'diagnosis');
+        if (original) { currentMission = original.id; renderMissionBar(); renderDeliveries(); void refresh(); }
+      }
+      showDeliveryReport();
+    } else if (intent === 'delivery') showDeliveryReport();
     else toast('Nenhuma missão criada. Use os botões da proposta ou descreva o que deseja fazer.');
     $<HTMLTextAreaElement>('#ask-text').value = '';
     return;
@@ -116,16 +188,32 @@ $('#ask').addEventListener('submit', async (e) => {
     toast('Nenhuma IA pronta para executar. Abra Integrações: faça login numa CLI ou guarde uma chave de API.');
     return;
   }
+  if (sending) return;
+  if (!talkOnly && desktopRequest(text)) {
+    if (!['codex-cli','claude-code','gemini-cli'].includes(execSel.value)) {
+      toast('Escolha uma única CLI com controle de desktop. Use Codex, Claude ou Gemini com chave no cofre.');
+      return;
+    }
+    if (!autonomyOn) {
+      await setAutonomy(true);
+      if (!autonomyOn) return;
+    }
+  }
   btn.disabled = true;
-  btn.textContent = 'Planejando…';
+  sending=true;
+  btn.textContent = talkOnly?'Respondendo…':'Enviando…';
   // The plan is made by the same AI that executes (no rule-based planner in normal use).
   const executor = execSel.value;
-  const r = await act(() => rpc<{ mission: Mission }>('managerSend', { text, executor, planner: executor === 'simulated' ? 'simulated' : 'auto' }));
+  const projectId=currentMission || undefined;
+  const payload={text,executor,projectId,...tuning.current(),planner:executor==='simulated'?'simulated':'auto'};
+  const r = await act(()=>rpc<{mission:Mission}|boolean>(talkOnly?'managerTalk':'managerSend',payload));
+  sending=false;
   btn.disabled = false;
-  btn.textContent = 'Enviar ao gerente';
+  btn.textContent = 'Enviar';
   if (r) {
-    $<HTMLTextAreaElement>('#ask-text').value = '';
-    currentMission = r.mission.id;
+    if (field.value.trim()===text) {field.value='';field.style.height='auto';}
+    if (typeof r!=='boolean' && (currentMission||undefined)===projectId) {currentMission=r.mission.id;startingProject=false;}
+    composeMode();
     await refresh();
   }
 });
@@ -133,60 +221,101 @@ $('#ask-text').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) $<HTMLFormElement>('#ask').requestSubmit();
 });
 
-function showDeliveryReport() {
-  const item = progress.find(x => x.mission.id === currentMission);
-  if (!item) { toast('Ainda não há missões para consultar.'); return; }
-  const dialog = $<HTMLDialogElement>('#diff');
-  const box = $('#diff-body');
-  const files = [...new Set(item.tasks.filter(t => t.status === 'done' && t.result?.commit)
-    .flatMap(t => t.result?.files.map(f => f.path) ?? []))];
-  const labels = { done: 'Concluída', failed: 'Falhou', running: 'Em execução', blocked: 'Bloqueada',
-    paused: 'Pausada', cancelled: 'Cancelada', queued: 'Na fila' };
-  box.innerHTML = '<h3>Relatório e arquivos</h3><p class="note">Consulte uma missão anterior sem usar a cota do provedor.</p>' +
-    '<select id="report-mission" aria-label="Missão do relatório">' +
-    [...missions].reverse().map(m => '<option value="' + esc(m.id) + '"' + (m.id === currentMission ? ' selected' : '') + '>' + esc(m.title) + ' · ' + esc(m.id) + '</option>').join('') + '</select>' +
-    (files.length ? '<p>' + files.map(esc).join('<br>') + '</p><button id="report-download" class="primary small">Baixar entregas em ZIP</button>' :
-      '<p class="delivery-warning">Nenhum arquivo verificado nesta missão. Não há ZIP para baixar.</p>') +
-    item.tasks.map(t => '<h4>' + esc(t.title) + ' · ' + esc(labels[t.status] ?? t.status) + '</h4>' +
-      (t.error ? '<p class="minus">' + esc(t.error) + '</p>' : '') +
-      (t.result?.summary ? '<p>' + esc(t.result.summary) + '</p>' : '')).join('');
-  $<HTMLSelectElement>('#report-mission').onchange = (e) => {
-    currentMission = (e.target as HTMLSelectElement).value;
-    renderMissionBar(); renderDeliveries(); showDeliveryReport(); void refresh();
-  };
-  box.querySelector<HTMLButtonElement>('#report-download')?.addEventListener('click', () => {
-    dialog.close(); renderDeliveries(); document.querySelector<HTMLButtonElement>('#download-zip')?.click();
-  });
-  if (!dialog.open) dialog.showModal();
+let lastDelivery = '', speechText = '', reading = false;
+let audio:AudioContext|undefined, speechRun=0;
+function stopSpeech() {
+  speechRun++;
+  void audio?.close().catch(()=>{});
+  audio=undefined;
+  reading=false;
+  window.speechSynthesis?.cancel();
+  $('#read-report').textContent='Ouvir';
 }
-
-let lastDelivery = '';
-function renderDeliveries() {
-  const item = progress.find(x=>x.mission.id===currentMission);
-  const box = $('#delivery-summary');
-  const delivered = (item?.tasks||[]).filter(t=>t.status==='done'&&t.result?.commit);
-  const names = [...new Set(delivered.flatMap(t=>t.result?.files.map(f=>f.path)??[]))];
-  const key = JSON.stringify([currentMission,item?.mission.status,names]);
-  if(lastDelivery===key) return;
-  lastDelivery=key;
-  box.replaceChildren();
-  if(!item) return;
-  const report = document.createElement("button");
-  report.className="small"; report.textContent="Ver relatório"; report.onclick=showDeliveryReport;
-  const final = ['done','failed','cancelled'].includes(item.mission.status);
-  if (!names.length) {
-    if(final) {
-      box.innerHTML='<div class="delivery-warning"><b>Nenhum arquivo entregue</b><br>Esta missão terminou sem alterações verificadas no Git. Confira o resumo de cada tarefa em “Quem faz o quê”.</div>';
+$('#read-report').onclick=()=>{
+  if (reading) return stopSpeech();
+  if ((!window.speechSynthesis && !window.jlcon?.voice) || !speechText) return toast('Nenhuma voz disponível. Confira as configurações de fala do Windows.');
+  const synth = window.speechSynthesis;
+  const voices = synth?.getVoices().filter(v=>v.localService)??[];
+  const voice = voices.find(v=>/^pt[-_]BR/i.test(v.lang)) ?? voices.find(v=>/^pt/i.test(v.lang));
+  if (!voice && !window.jlcon?.voice) return toast('Use o aplicativo de desktop para ouvir a voz em português incluída.');
+  const run = ++speechRun;
+  if (!voice) audio = new AudioContext();
+  const lines = speechText.match(/[\s\S]{1,180}(?:\s|$)|[\s\S]{1,180}/g) ?? [];
+  reading = true;
+  $('#read-report').textContent='Parar leitura';
+  const next = () => {
+    if (!reading || run!==speechRun) return;
+    const line=lines.shift();
+    if (!line) return stopSpeech();
+    if (!voice) {
+      const ctx=audio!;
+      void window.jlcon!.voice!(line).then(async wav=>{
+        if(run!==speechRun)return;
+        if(!wav)throw new Error('Falha na síntese');
+        const buf=await ctx.decodeAudioData(wav);
+        if(run!==speechRun)return;
+        const src=ctx.createBufferSource();
+        src.buffer=buf;src.connect(ctx.destination);src.onended=next;src.start();
+      }).catch(()=>{if(run===speechRun){stopSpeech();toast('Não foi possível reproduzir o áudio. Confira a saída de som.');}});
+      return;
     }
-    if(final) box.append(report);
+    const u = new SpeechSynthesisUtterance(line);
+    u.voice=voice; u.lang=voice.lang;
+    u.onend=next;
+    u.onerror=()=>{if(reading && run===speechRun){stopSpeech();toast('A voz do Windows não conseguiu ler este relatório.');}};
+    synth.speak(u);
+  };
+  next();
+};
+function closeReport() {
+  stopSpeech();
+  $('#report-pane').hidden=true;
+  $('.workspace').classList.remove('with-report');
+  $('#report-toggle')?.setAttribute('aria-expanded','false');
+}
+function showDeliveryReport() {
+  if (!currentMission) return toast('Selecione um projeto para consultar.');
+  renderDeliveries();
+  $('#report-pane').hidden=false;
+  $('.workspace').classList.add('with-report');
+  $('#report-toggle')?.setAttribute('aria-expanded','true');
+}
+$('#close-report').onclick=closeReport;
+document.addEventListener('keydown',e=>{if(e.key==='Escape' && !document.querySelector('dialog[open]')) closeReport();});
+function renderDeliveries() {
+  const item=progress.find(x=>x.mission.id===currentMission);
+  const summary=$('#delivery-summary'), panel=$('#report-content');
+  if (!item) {
+    if (lastDelivery) {lastDelivery='';summary.replaceChildren();panel.replaceChildren();closeReport();}
     return;
   }
-  const title = document.createElement('strong');
-  title.textContent=names.length+' arquivo'+(names.length===1?' alterado':'s alterados')+(item.mission.status==='done'?'':' · entrega parcial');
-  const ul=document.createElement('ul');
-  for(const name of names){const li=document.createElement('li');li.textContent=name;ul.append(li);}
-  const download=document.createElement('button');
-  download.className='primary small';download.id='download-zip';download.textContent='Baixar entregas em ZIP';
+  const tasks=item.tasks.slice(item.mission.turnStart??0);
+  const names=[...new Set(item.tasks.filter(t=>t.status==='done' && t.result?.commit).flatMap(t=>t.result?.files.map(f=>f.path)??[]))];
+  const key=JSON.stringify([currentMission,item.mission.status,tasks.map(t=>[t.id,t.status,t.error,t.result?.summary]),names,item.grants.map(g=>g.status)]);
+  if (lastDelivery===key) return;
+  lastDelivery=key;
+  const who=(t:Task)=>agents.find(a=>a.id===t.agentId)?.name || 'Agente';
+  const failed=tasks.filter(t=>t.status==='failed' || t.status==='blocked' && t.error);
+  const labels:Record<string,string>={done:'Concluída',running:'Em execução',blocked:'Bloqueada',failed:'Falhou',paused:'Pausada',queued:'Na fila',cancelled:'Cancelada'};
+  const notice = [failed.length ? who(failed[0])+(failed[0].status==='failed'?' falhou':' aguarda') : MISSION_LABEL[item.mission.status],
+    names.length ? names.length+' arquivo'+(names.length===1?'':'s') : '', 'Relatório'].filter(Boolean).join(' · ');
+  summary.innerHTML='<button type="button" id="report-toggle" aria-controls="report-pane" aria-expanded="'+!$('#report-pane').hidden+'" class="'+(failed.length?'attention':'')+'"><span>'+esc(notice)+'</span><span aria-hidden="true">↗</span></button>';
+  $('#report-toggle').onclick=()=>$('#report-pane').hidden?showDeliveryReport():closeReport();
+  const diagnosis=failed.length || item.grants.some(g=>g.status==='pending') ? explainMission(tasks,item.grants) : '';
+  const ordered=[...failed,...tasks.filter(t=>!failed.includes(t))];
+  const taskRow=(t:Task)=>'<article class="result-row '+esc(t.status)+'"><b>'+esc(who(t))+' · '+esc(labels[t.status])+'</b><h4>'+esc(t.title)+'</h4>'+
+      (t.error?'<p class="minus">'+esc(t.error)+'</p>':'')+(t.result?.summary?'<p>'+esc(t.result.summary)+'</p>':'')+'</article>';
+  const earlier=item.tasks.slice(0,item.mission.turnStart??0);
+  const scroll=panel.dataset.project===currentMission?panel.scrollTop:0;
+  panel.dataset.project=currentMission;
+  panel.innerHTML='<h3>'+esc(item.mission.title)+'</h3>'+(diagnosis?'<p class="diagnosis">'+esc(diagnosis)+'</p>':'')+
+    (names.length?'<div class="report-files"><button class="small primary" id="download-zip">Baixar ZIP</button><b>Arquivos entregues</b><ul>'+names.map(n=>'<li>'+esc(n)+'</li>').join('')+'</ul></div>':'')+
+    ordered.map(taskRow).join('')+(earlier.length?'<details><summary>Etapas anteriores ('+earlier.length+')</summary>'+earlier.map(taskRow).join('')+'</details>':'');
+  panel.scrollTop=scroll;
+  speechText=[item.mission.title,diagnosis,names.length?names.length+' arquivos entregues. '+names.join(', '):'',
+    ...ordered.map(t=>[who(t),labels[t.status],t.title,t.error,t.result?.summary].filter(Boolean).join('. '))].filter(Boolean).join('. ');
+  const download=$<HTMLButtonElement>('#download-zip');
+  if (!download) return;
   download.onclick=async()=>{
     download.disabled=true;
     try {
@@ -197,11 +326,12 @@ function renderDeliveries() {
       setTimeout(()=>URL.revokeObjectURL(href),60000);
     }catch(e){toast((e as Error).message);}finally{download.disabled=false;}
   };
-  box.append(title,ul,download,report);
 }
 async function renderManager() {
   renderDeliveries();
-  const chat = await rpc<{ id: string; from: string; author: string; text: string; ts: string }[]>('managerChat', { missionId: currentMission || undefined });
+  const selectedProject=currentMission;
+  const chat = await rpc<{ id: string; from: string; author: string; text: string; ts: string }[]>('managerChat', { missionId: currentMission || undefined, threadOnly:true });
+  if (selectedProject!==currentMission) return;
   if (chat.length !== chatCount || chatMission !== currentMission) {
     chatCount = chat.length;
     chatMission = currentMission;
@@ -209,9 +339,10 @@ async function renderManager() {
     box.innerHTML = chat.length
       ? chat.map((m) => `<div class="msg ${m.from} ${/SIMULAD|SEM IA|sem IA/.test(m.text) ? 'sim' : ''}"><div class="who">${esc(m.author)} · ${new Date(m.ts).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}</div>${esc(m.text)}</div>`).join('')
       : '<p class="note empty-chat">Escreva sua primeira missão para começar.</p>';
-    box.scrollTop = box.scrollHeight;
+    $('.chat-stream').scrollTop = $('.chat-stream').scrollHeight;
   }
-  const props = (await rpc<typeof pendingProps>('proposals', { missionId: currentMission || undefined })).filter((p) => p.status === 'pending');
+  const props = !currentMission ? [] : (await rpc<typeof pendingProps>('proposals', { missionId: currentMission || undefined })).filter((p) => p.status === 'pending');
+  if (selectedProject!==currentMission) return;
   pendingProps = props;
   const name = (id?: string) => agents.find((a) => a.id === id)?.name ?? '—';
   const task = (id: string) => progress.flatMap((p) => p.tasks).find((t) => t.id === id);
@@ -229,16 +360,18 @@ $('#btn-new-agent').addEventListener('click', () => openAgent());
 // ───────── render ─────────
 function renderMissionBar() {
   const sel = $<HTMLSelectElement>('#mission');
-  sel.innerHTML = missions.length ? missions.map((m) => `<option value="${m.id}" ${m.id === currentMission ? 'selected' : ''}>${esc(m.title)} · ${m.id}</option>`).join('') : '<option value="">(nenhuma missão)</option>';
+  const options=(startingProject||!missions.length?'<option value="">Novo projeto</option>':'')+[...missions].reverse().map(m=>'<option value="'+esc(m.id)+'">'+esc(m.title)+'</option>').join('');
+  if (sel.innerHTML!==options && document.activeElement!==sel) sel.innerHTML=options;
+  if (document.activeElement!==sel) sel.value=currentMission;
+  composeMode();
   const m = missions.find((x) => x.id === currentMission);
   const st = $('#mission-status');
-  const empty = m?.status === 'done' && !progress.find(x=>x.mission.id===m.id)?.tasks.some(t=>t.result?.files?.length);
-  st.textContent = empty ? 'Sem arquivos' : m ? ({running:'Em execução', paused:'Pausada', cancelled:'Cancelada', draft:'Rascunho', failed:'Falhou', done:'Concluída'}[m.status]) : '';
+  st.textContent = m ? ({running:'Em execução', paused:'Pausada', cancelled:'Cancelada', draft:'Rascunho', failed:'Falhou', done:'Concluída'}[m.status]) : '';
   $<HTMLButtonElement>('#btn-start').disabled=!m||!['draft','paused'].includes(m.status);
   $<HTMLButtonElement>('#btn-pause').disabled=m?.status!=='running';
   $<HTMLButtonElement>('#btn-cancel').disabled=!m||!['draft','running','paused'].includes(m.status);
   $<HTMLInputElement>('#max-par').disabled=!m||['done','cancelled'].includes(m.status);
-  st.className = 'pill ' + (empty?'paused':m?.status ?? '');
+  st.className = 'pill ' + (m?.status ?? '');
   const mp = $<HTMLInputElement>('#max-par');
   if (m && document.activeElement !== mp) mp.value = String(m.limits.maxParallelSessions);
 }
@@ -249,8 +382,16 @@ function renderGrants() {
   $('#grants').innerHTML = grants
     .map((g) => {
       const a = agents.find((x) => x.id === g.agentId);
-      const head = `<b data-fg="${esc(a?.color)}">${esc(a?.name)}</b> ${g.status === 'pending' ? 'pede' : 'tem'} controle do desktop em: <b>${g.windows.map(esc).join(', ')}</b> <span class="note">— ${esc(g.reason)} (pedido por ${esc(g.requestedBy)})</span>`;
-      const btns = g.status === 'pending' ? `<button class="primary small" data-g="${g.id}" data-d="granted">Autorizar só estas janelas</button><button class="small" data-g="${g.id}" data-d="denied">Negar</button>` : `<button class="danger small" data-g="${g.id}" data-d="revoked">Revogar</button>`;
+      const verb = g.status === 'pending' ? 'pede' : 'tem';
+      const what =
+        g.scope === 'pc'
+          ? `<b>acesso total ao PC</b> nesta missão (arquivos, rede, comandos e o desktop)`
+          : g.scope === 'desktop'
+            ? `<b>controle do desktop inteiro</b> nesta missão`
+            : `controle do desktop em: <b>${g.windows.map(esc).join(', ')}</b>`;
+      const head = `<b data-fg="${esc(a?.color)}">${esc(a?.name)}</b> ${verb} ${what} <span class="note">— ${esc(g.reason)}</span>`;
+      const yes = g.scope === 'pc' || g.scope === 'desktop' ? 'Autorizar nesta missão' : 'Autorizar só estas janelas';
+      const btns = g.status === 'pending' ? `<button class="primary small" data-g="${g.id}" data-d="granted">${yes}</button><button class="small" data-g="${g.id}" data-d="denied">Negar</button>` : `<button class="danger small" data-g="${g.id}" data-d="revoked">Revogar</button>`;
       return `<div class="grant ${g.status}">${head}<span class="grant-actions">${btns}</span></div>`;
     })
     .join('');
@@ -580,6 +721,8 @@ const TOOLS: [string, string][] = [
   ['jlcon.read', 'ler progresso da missão'],
   ['jlcon.delegate', 'abrir subtarefas'],
   ['desk.request', 'pedir controle do desktop'],
+  ['pc.full', 'acesso total ao PC (com Autonomia total)'],
+  ['desk.full', 'controlar o desktop inteiro (com Autonomia total)'],
 ];
 
 // ───────── agent side panel (opens when a character is clicked; the scene stays visible) ─────────
@@ -648,7 +791,7 @@ async function openAgent(id?: string) {
     <div class="row2"><div><label>Provedor</label><select name="provider">${Object.keys(providerNames).filter((p) => p !== 'simulated' || a?.provider === p).map((p) => `<option ${a?.provider === p ? 'selected' : ''}>${p}</option>`).join('')}</select></div><div><label>Modelo (opcional)</label><input name="model" value="${v('model')}"></div></div>
     <label>Equipe</label><input name="floor" value="${v('floor', 'Térreo')}">
     <label>Ferramentas permitidas</label><div class="tools">${TOOLS.map(([t, d]) => `<label title="${d}"><input type="checkbox" name="tool" value="${t}" ${a?.tools.includes(t as never) ? 'checked' : ''}> ${t}</label>`).join('')}</div>
-    <p class="note">Controle do desktop nunca vem de uma ferramenta: cada uso exige sua autorização por missão e por janela.</p></details>
+    <p class="note">O controle do PC depende das autorizações da missão. Verifique as opções Autonomia total e Aceitar tudo.</p></details>
     <div class="actions"><button class="primary" id="save" type="submit">Salvar</button></div></details>
     ${a ? `<p class="note">Criado por ${esc(a.createdBy)} em ${esc(a.createdAt.slice(0, 16).replace('T', ' '))}</p>` : ''}
   </form>`;
@@ -690,7 +833,7 @@ async function openAgent(id?: string) {
   });
 }
 
-const conn = mountConnections(rpc, toast);
+let conn: ReturnType<typeof mountConnections> | undefined;
 
 // ───────── "Aceitar tudo" (owner opt-in, off by default, one click to turn off) ─────────
 let acceptAll: boolean | undefined;
@@ -702,7 +845,7 @@ function showAcceptAll(on: boolean) {
   b.classList.toggle('on', on);
   b.setAttribute('aria-pressed', String(on));
   $('#accept-banner').classList.toggle('hidden', !on);
-  if (changed) conn.setAuto(on);
+  if (changed) conn?.setAuto(on);
 }
 async function setAcceptAll(on: boolean) {
   const msg = [
@@ -710,10 +853,10 @@ async function setAcceptAll(on: boolean) {
     '',
     'A JL CON passa a aceitar sozinha:',
     '• reatribuir uma tarefa travada para outro agente com o mesmo papel e as mesmas permissões;',
-    '• pedidos de controle do desktop, só nas janelas que o próprio agente nomeou e só enquanto a tarefa dele roda;',
+    '• pedidos de controle das janelas indicadas pelo agente. Com Autonomia total ligada, TODAS as missões recebem acesso ao PC inteiro automaticamente;',
     '• buscar CLIs em todos os discos locais. O registro MCP exige uma confirmação separada em Integrações.',
     '',
-    'Continua proibido: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre e um agente ampliar as próprias permissões.',
+    'Com Autonomia total, as permissões do seu usuário do Windows ficam disponíveis aos agentes, inclusive acesso a dados pessoais.',
     'Você desliga com um clique, e desligar revoga o controle de janelas concedido automaticamente.',
   ].join('\n');
   if (on && !confirm(msg)) return;
@@ -722,7 +865,61 @@ async function setAcceptAll(on: boolean) {
 }
 $('#btn-accept-all').addEventListener('click', () => void setAcceptAll(!acceptAll));
 $('#btn-accept-off').addEventListener('click', () => void setAcceptAll(false));
-void rpc<{ autoApprove: { enabled: boolean } }>('getSettings').then((s) => showAcceptAll(s.autoApprove.enabled)).catch(() => showAcceptAll(false));
+async function initializeConnections() {
+  const settings=await rpc<{setupPending:boolean;autoApprove:{enabled:boolean};autonomy:{enabled:boolean}}>('getSettings');
+  showAcceptAll(settings.autoApprove.enabled);
+  showAutonomy(settings.autonomy.enabled);
+  if (settings.setupPending) {
+    const dlg=$<HTMLDialogElement>('#welcome');
+    dlg.oncancel=e=>e.preventDefault();
+    dlg.showModal();
+    const pc=await new Promise<boolean>(resolve=>{
+      $('#setup-pc').onclick=()=>resolve(true);
+      $('#setup-limited').onclick=()=>resolve(false);
+    });
+    dlg.close();
+    if (pc) await setAutonomy(true);
+    else if (autonomyOn) await setAutonomy(false);
+    await rpc('finishSetup');
+  }
+  conn=mountConnections(rpc,toast);
+  conn.setAuto(!!acceptAll);
+}
+void initializeConnections().catch(()=>toast('Não foi possível carregar as permissões. Reabra a JL CON.'));
+
+// ───────── "Autonomia total" (owner opt-in, off by default; "Parar tudo" takes everything back) ─────────
+let autonomyOn = false;
+function showAutonomy(on: boolean) {
+  autonomyOn = on;
+  const b = $<HTMLButtonElement>('#btn-autonomy');
+  b.textContent = on ? 'Autonomia total: LIGADA' : 'Autonomia total: desligada';
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  $('#autonomy-banner').classList.toggle('hidden', !on);
+}
+async function setAutonomy(on: boolean) {
+  const msg = [
+    'Ligar “Autonomia total” para todos os agentes até você desligar?',
+    acceptAll ? 'Atenção! “Aceitar tudo” está ligado. Esta missão e as próximas terão acesso ao PC sem outra confirmação.' : 'Autorize o agente no painel de cada missão.',
+    'O Windows continua exigindo confirmação para ações de administrador.',
+    '',
+    'Os agentes passam a poder fazer tudo neste computador:',
+    '• trabalhar fora da cópia da missão, usar a internet e rodar comandos sem a sandbox do Codex, do Claude e do Gemini;',
+    '• controlar o desktop inteiro com o Deskcrew: abrir programas, clicar, digitar e ler qualquer janela;',
+    '• o gerente decide sozinho: contrata agentes e passa tarefas travadas para outro, sem perguntar.',
+    '',
+    'Cada missão ainda pede a sua aprovação na primeira vez. Com “Aceitar tudo” ligado, ela é aprovada sozinha.',
+    'Atenção: com acesso total, o agente roda como o seu usuário do Windows. Ele consegue ler qualquer arquivo seu,',
+    'inclusive o cofre de chaves e os acessos da JL CON. Só ligue com IAs em que você confia.',
+    'Tudo o que os agentes fazem pelo Deskcrew fica nos eventos (textos digitados aparecem só pelo tamanho).',
+    '“Parar tudo” desliga na hora: devolve as permissões de antes, revoga as aprovações e pausa as missões que usavam o acesso.',
+  ].join('\n');
+  if (on && !confirm(msg)) return;
+  const r = await act(() => rpc<{ autonomy?: { enabled: boolean } }>('setAutonomy', { enabled: on }));
+  if (r) showAutonomy(r.autonomy?.enabled === true);
+}
+$('#btn-autonomy').addEventListener('click', () => void setAutonomy(!autonomyOn));
+$('#btn-autonomy-off').addEventListener('click', () => void setAutonomy(false));
 
 async function renderEvents() {
   if (!$('#tab-events').classList.contains('on')) return;
@@ -740,7 +937,8 @@ async function renderEvents() {
 
 async function refresh() {
   [agents, missions] = await Promise.all([rpc<AgentProfile[]>('listAgents'), rpc<Mission[]>('listMissions')]);
-  if (!currentMission || !missions.some((m) => m.id === currentMission)) currentMission = missions.at(-1)?.id ?? '';
+  tuning.render();
+  if (!startingProject && (!currentMission || !missions.some(m=>m.id===currentMission))) currentMission = missions.at(-1)?.id ?? '';
   [metrics, progress] = await Promise.all([rpc<AgentMetrics[]>('metrics', { missionId: currentMission || undefined }), rpc<typeof progress>('progress', {})]);
   renderMissionBar();
   renderGrants();

@@ -8,5 +8,7 @@ contextBridge.exposeInMainWorld('jlcon', {
     has: (name: string) => ipcRenderer.invoke('vault:has', name),
     delete: (name: string) => ipcRenderer.invoke('vault:delete', name),
   },
+  voice: (line:string) => ipcRenderer.invoke('voice:local',line),
+  dictate: () => ipcRenderer.invoke('voice:dictate'),
   pickFolders: () => ipcRenderer.invoke('pick-folders'),
 });

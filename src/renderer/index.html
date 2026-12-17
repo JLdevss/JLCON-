@@ -4,28 +4,32 @@
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:" />
   <meta name="viewport" content="width=device-width, initial-scale=1"><title>JL CON</title>
+  <link rel="icon" type="image/svg+xml" href="jl-mark.svg">
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <canvas id="optics" aria-hidden="true"></canvas>
   <header class="top">
-    <div class="brand"><img class="logo" src="jl-mark.png" alt="JL" width="30" height="30"><span>CON</span></div>
+    <div class="brand"><img class="logo" src="jl-mark.svg" alt="JL" width="30" height="30"><span>CON</span></div>
     <nav class="tabs" aria-label="Navegação principal">
       <button data-tab="building" class="on"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V7l11-4v18M14 9h7v12M2 21h20M7 9h2m-2 4h2m-2 4h2m8-4h1m-1 4h1"/></svg>Sede 3D</button>
       <button data-tab="integrations"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v5m5-5v5M4 8h11v3a5.5 5.5 0 0 1-11 0zM9.5 17v1a3 3 0 0 0 3 3H17a3 3 0 0 0 3-3v-5"/></svg>Integrações</button>
       <button data-tab="events"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Eventos</button>
     </nav>
-    <div class="preferences"><button id="glass-mode" aria-label="Liquid Glass" aria-pressed="true"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2C9 7 5 10 5 14a7 7 0 0 0 14 0c0-4-4-7-7-12ZM8 14q0 3 3 4"/></svg><span>Vidro</span></button><button id="btn-accept-all" class="accept-all" aria-pressed="false" title="Aceitar automaticamente reatribuições, pedidos de janela e buscar CLIs nos discos locais">Aceitar tudo: desligado</button></div>
+    <div class="preferences"><button id="glass-mode" aria-label="Liquid Glass" aria-pressed="true"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2C9 7 5 10 5 14a7 7 0 0 0 14 0c0-4-4-7-7-12ZM8 14q0 3 3 4"/></svg><span>Vidro</span></button><button id="btn-accept-all" class="accept-all" aria-pressed="false" title="Aceitar automaticamente reatribuições, pedidos de janela e buscar CLIs nos discos locais">Aceitar tudo: desligado</button><button id="btn-autonomy" class="accept-all autonomy" aria-pressed="false" title="Deixar os agentes fazerem tudo neste computador, com sua aprovação por missão">Autonomia total: desligada</button></div>
   </header>
-    <div class="mission-bar"><label for="mission" class="mission-label"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5m-5 0L21 3m-4 0h4v4"/></svg>Missão</label>
-      <select id="mission"></select>
+    <div class="mission-bar"><label for="mission" class="mission-label"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5m-5 0L21 3m-4 0h4v4"/></svg>Projeto</label>
+      <select id="mission"></select><button id="new-project" title="Começar um projeto separado">+ Novo</button>
       <span id="mission-status" class="pill"></span>
       <label class="limit">sessões em paralelo <input id="max-par" type="number" min="1" max="64" /></label>
       <button id="btn-start" class="primary"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4l13 8-13 8z"/></svg>Iniciar</button>
       <button id="btn-pause"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14m8-14v14"/></svg>Pausar</button>
       <button id="btn-cancel" class="danger"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12m0-12L6 18"/></svg>Cancelar</button>
+      <button id="btn-clean" title="Selecionar projetos para excluir"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>Excluir…</button>
     </div>
-  <div id="accept-banner" class="accept-banner hidden" role="status"><b>ACEITAR TUDO LIGADO.</b> Reatribuições com as mesmas permissões e pedidos de controle das janelas que o próprio agente nomeou são aceitos automaticamente. Conectar por MCP exige confirmação. Continua proibido: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre ou um agente ampliar as próprias permissões. <button id="btn-accept-off" class="small">Desligar agora</button></div>
+  <div id="accept-banner" class="accept-banner hidden" role="status"><b>Aceitar tudo ligado.</b> Com Autonomia total, os próximos pedidos recebem acesso ao PC automaticamente. <button id="btn-accept-off" class="small">Desligar agora</button></div>
+
+  <div id="autonomy-banner" class="accept-banner autonomy-banner hidden" role="status"><b>AUTONOMIA TOTAL LIGADA.</b> Os agentes podem usar o PC inteiro e o desktop, com sua aprovação por missão (automática com Aceitar tudo). O gerente decide sozinho. <button id="btn-autonomy-off" class="danger small">Parar tudo agora</button></div>
 
   <section id="grants"></section>
 
@@ -47,6 +51,10 @@
           <div id="hq-sim" class="hq-sim"></div>
         </div>
       </div>
+      <aside id="report-pane" hidden aria-label="Relatório do projeto">
+        <header><h2>Relatório</h2><button id="read-report" class="small">Ouvir</button><button id="close-report" class="small" aria-label="Fechar relatório">Fechar</button></header>
+        <div id="report-content"></div>
+      </aside>
       <aside class="side">
        <div class="side-tabs" role="group" aria-label="Equipe da missão"><button data-side="manager" class="on"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v13H9l-5 4zM8 9h8m-8 4h5"/></svg>Gerente</button><button data-side="agent"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 7a4 4 0 1 0-8 0 4 4 0 1 0 8 0M4 21v-2a8 6 0 0 1 16 0v2"/></svg>Agente</button><button data-side="tasks"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l2 2 3-4m3 2h10M3 16l2 2 3-4m3 2h10"/></svg>Tarefas</button><button data-side="tables"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h17M6 16v-5m6 5V4m6 12V8"/></svg>Métricas</button></div>
        <div class="side-pane" id="side-agent"><p class="note">Clique num personagem na sede para ver a tarefa atual, o histórico, as entregas e a personalização.</p></div>
@@ -54,15 +62,15 @@
       <section class="manager">
         <div class="manager-head">
           <div class="gg">GG</div>
-          <div><b>Gerente Geral</b><div class="note">Planeja a missão e coordena sua equipe.</div></div>
+          <div><b>Gerente Geral</b><div class="note">Conversa e execução no mesmo projeto.</div></div>
           <button id="btn-new-agent" class="small">+ Subagente</button>
         </div>
         <button id="auto-status" class="auto-status">Buscando IAs neste computador…</button>
-        <div id="chat"></div>
+        <div class="chat-stream"><div id="chat" role="log" aria-label="Mensagens"></div><div id="proposals"></div></div>
         <div id="delivery-summary" aria-live="polite"></div>
-        <div id="proposals"></div>
         <form id="ask">
-          <textarea id="ask-text" aria-label="Mensagem ao gerente" rows="3" placeholder="O que sua equipe deve fazer?"></textarea>
+          <div class="compose-text"><textarea id="ask-text" aria-label="Mensagem ao gerente" rows="1" placeholder="Continue neste projeto…"></textarea>
+            <button type="button" id="mic" title="Ditar mensagem com o Windows" aria-label="Ditar mensagem"><svg viewBox="0 0 24 24" fill="none" width="19" height="19" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></svg></button></div>
           <div class="ask-opts">
             <label>Executar com
               <select id="ask-executor">
@@ -76,7 +84,7 @@
                 <option value="api-gemini">Google Gemini API</option><option value="api-deepseek">DeepSeek API</option><option value="api-xai">xAI API</option>
                 </optgroup>
               </select></label>
-            <div class="note" id="executor-note"></div><button class="primary" id="ask-send">Enviar  <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 20 4l-7 16-2-7zM11 13l9-9"/></svg></button>
+            <button type="button" id="chat-only" class="small" aria-pressed="false" title="Conversar sem criar tarefas ou projetos">Só conversar</button><button type="button" id="tune" class="small" aria-haspopup="dialog">Agente e modelo</button><div class="note" id="executor-note"></div><button class="primary" id="ask-send">Enviar  <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 20 4l-7 16-2-7zM11 13l9-9"/></svg></button>
           </div>
         </form>
       </section>
@@ -90,6 +98,31 @@
     <section id="tab-events" class="tab"><h1 class="events-title">Trilha de eventos</h1><div id="events"></div></section>
   </main>
 
+  <dialog id="welcome" class="i-dialog" aria-labelledby="welcome-title">
+    <img src="jl-mark.svg" alt="" width="52" height="52"><h2 id="welcome-title">Permissões da JL CON</h2>
+    <p>Escolha como sua equipe pode trabalhar. A busca local encontra as IAs instaladas. O Deskcrew já vem incluído.</p>
+    <p><b>Acesso limitado</b><br>As tarefas usam as restrições de cada IA. O acesso ao PC inteiro permanece desligado.</p>
+    <p><b>Controle do PC</b><br>Permite aos agentes autorizados acessar arquivos, executar comandos em segundo plano e controlar janelas. Você aprova os pedidos e pode revogar o acesso em Autonomia total.</p>
+    <p class="note">O ditado usa o microfone do Windows somente quando você o inicia. Cada IA usa sua própria conta e pode consumir cota.</p>
+    <div class="i-actions"><button id="setup-pc">Revisar acesso ao PC</button><button id="setup-limited" class="primary" autofocus>Usar acesso limitado</button></div>
+  </dialog>
+  <dialog id="tuning" class="i-dialog" aria-labelledby="tune-title">
+    <form id="tune-form">
+      <h2 id="tune-title">Agente e modelo</h2>
+      <label>Agente<select id="tune-agent"></select></label>
+      <p class="note">A equipe automática divide o trabalho. Ao escolher um agente, você envia o pedido diretamente a ele.</p>
+      <div id="tune-model-box">
+        <label>Modelo<select id="tune-model"></select></label>
+        <label id="custom-model-box" hidden>Identificador do modelo<input id="custom-model" maxlength="128" autocomplete="off"></label>
+      </div>
+      <div class="tune-grid" id="tune-grid">
+        <label>Velocidade<select id="tune-speed"><option value="normal">Normal</option><option value="fast">Rápida</option></select></label>
+        <label>Esforço<select id="tune-effort"></select></label>
+      </div>
+      <p class="note" id="tune-note" role="status"></p>
+      <div class="i-actions"><button type="button" id="tune-close">Cancelar</button><button class="primary" type="submit">Aplicar</button></div>
+    </form>
+  </dialog>
   <dialog id="diff"><div id="diff-body"></div><form method="dialog"><button>Fechar</button></form></dialog>
   <div id="toast"></div>
   <script src="renderer.js"></script>

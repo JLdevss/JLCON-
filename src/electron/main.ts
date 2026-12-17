@@ -1,10 +1,12 @@
+import { Worker } from 'node:worker_threads';
+import { dictationShortcut } from './dictation.js';
 import { sendIpc } from '../core/ipc.js';
 // Electron main: owns the window and the owner token. Agent sessions run in a separate
 // daemon process (forked here), so the UI never executes tasks itself.
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu } from 'electron';
 import { vault, VAULT_NAMES } from './vault.js';
 import { callEngine } from './rpc-client.js';
-import { fork, type ChildProcess } from 'node:child_process';
+import { execFile, fork, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -122,6 +124,7 @@ async function rpc(method: string, params: unknown) {
 
 app.whenReady().then(async () => {
   if (!primary) return;
+  if (app.isPackaged) delete process.env.JLCON_DESKCREW_PATH;
   try {
     conn = await ensureDaemon();
   } catch (e) {
@@ -138,15 +141,53 @@ app.whenReady().then(async () => {
     const r = await dialog.showOpenDialog({ title: 'Procurar CLIs de IA nestas pastas', properties: ['openDirectory', 'multiSelections'] });
     return r.canceled ? [] : r.filePaths;
   });
+  Menu.setApplicationMenu(null);
   const win = new BrowserWindow({
+    autoHideMenuBar: true,
     width: tourDir ? 1600 : 1440,
     height: tourDir ? 960 : 920,
     ...(capturing ? { show: false, paintWhenInitiallyHidden: true } : {}),
     backgroundColor: '#0e1014',
     title: 'JL CON',
+    icon: path.join(__dirname, 'jl-mark.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false, ...(capturing ? { backgroundThrottling: false, offscreen: true } : {}) },
   });
+  win.removeMenu();
   mainWin = win;
+  let voice: Worker | undefined;
+  let busy = false;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const stopVoice = () => {clearTimeout(idle);void voice?.terminate();voice=undefined;};
+  win.on('closed', stopVoice);
+  ipcMain.handle('voice:local',async(event,line:unknown)=>{
+    if (event.sender!==win.webContents || typeof line!=='string' || !line.length || line.length>250 || busy) return null;
+    clearTimeout(idle);
+    busy=true;
+    const worker=voice??=new Worker(path.join(__dirname,'voice-worker.cjs'));
+    try {
+      return await new Promise<ArrayBuffer|null>(resolve=>{
+        const finish=(result:ArrayBuffer|null)=>{
+          clearTimeout(timer);worker.off('error',fail);worker.off('message',finish);
+          if (!result) stopVoice();
+          resolve(result);
+        };
+        const fail=()=>finish(null);
+        const timer=setTimeout(fail,15000);
+        worker.once('error',fail);
+        worker.once('message',finish);
+        worker.postMessage(line);
+      });
+    } finally { busy=false; idle=setTimeout(stopVoice,60000); }
+  });
+  ipcMain.handle('voice:dictate', async event => {
+    if (process.platform !== 'win32' || event.sender !== win.webContents || !win.isFocused()) return false;
+    if (!await win.webContents.executeJavaScript("document.activeElement?.id === 'ask-text'")) return false;
+    return new Promise<boolean>(resolve => {
+      const powershell = path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe');
+      execFile(powershell,['-NoProfile','-NonInteractive','-Command',dictationShortcut(win.getNativeWindowHandle().readUInt32LE())],
+        {windowsHide:true,timeout:10000},error=>resolve(!error));
+    });
+  });
   if (capturing) win.webContents.setFrameRate(30);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e) => e.preventDefault());

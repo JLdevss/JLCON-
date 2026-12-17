@@ -16,7 +16,7 @@ import { Manager } from '../core/manager.js';
 import { codexAdapter } from '../adapters/codex.js';
 import { claudeAdapter } from '../adapters/claude.js';
 import { scriptedAdapter } from '../adapters/scripted.js';
-import { deskClick } from '../adapters/deskcrew.js';
+import { deskClick, deskRun } from '../adapters/deskcrew.js';
 import { locateDeskcrew } from '../adapters/locate.js';
 import { applyToolPaths } from '../adapters/discover.js';
 export { SAMPLE_SEED, SAMPLE_ROLES } from '../core/sample.js';
@@ -30,7 +30,7 @@ function arg(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-const UI_FILES: Record<string, string> = { '': 'text/html; charset=utf-8', 'index.html': 'text/html; charset=utf-8', 'renderer.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8', 'jl-mark.png': 'image/png', 'jl-logo-sign.png': 'image/png', 'jl-mascot.png': 'image/png' };
+const UI_FILES: Record<string, string> = { '': 'text/html; charset=utf-8', 'index.html': 'text/html; charset=utf-8', 'renderer.js': 'text/javascript; charset=utf-8', 'styles.css': 'text/css; charset=utf-8', 'jl-mark.png': 'image/png', 'jl-mark.svg': 'image/svg+xml', 'jl-con-sign.png': 'image/png', 'jl-mascot.png': 'image/png' };
 const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 /** Vault reads go to the Electron main process over the fork IPC channel (the daemon never stores keys). */
@@ -78,12 +78,13 @@ export function ipcSecrets(channel: NodeJS.Process = process): SecretSource | un
 export async function startDaemon(opts: { home?: string; port?: number; ownerTokenFile?: string; web?: { dir: string }; secrets?: SecretSource; allowSimulated?: boolean } = {}) {
   const home = opts.home ?? jlconHome();
   const store = new Store(home);
+  if (opts.allowSimulated || process.env.JLCON_TOUR || process.env.JLCON_SHOTS) store.state.settings.setupPending=false;
   applyToolPaths(store.state.settings.toolPaths);
   const svc = new Service(store, {
     // The scripted (non-AI) test provider exists only for automated tests and the UI tour, never in normal use.
     adapters: { ...apiAdapters, 'codex-cli': codexAdapter, 'claude-code': claudeAdapter, 'gemini-cli': geminiAdapter, hermes: hermesAdapter, 'grok-build': grokAdapter, ...((opts.allowSimulated ?? process.env.JLCON_ALLOW_SIMULATED === '1') ? { simulated: scriptedAdapter } : {}) },
     secrets: opts.secrets,
-    desk: locateDeskcrew() ? { click: deskClick } : undefined,
+    desk: locateDeskcrew() ? { click: deskClick, run: deskRun } : undefined,
   });
   const manager = new Manager(svc);
   const rpc = makeRpc(svc, manager);

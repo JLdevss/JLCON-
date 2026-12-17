@@ -86,7 +86,9 @@ describe('Gerente Geral from a single owner message', () => {
 
     const chat = mgr!.chat(owner, mission.id);
     expect(chat[0]).toMatchObject({ from: 'owner', text: MESSAGE });
-    expect(chat[1].text).toMatch(/^⚠ PLANO SIMULADO/);
+    // Short chat: the simulated plan is still flagged up front; the task list lives in the mission panel.
+    expect(chat[1].text).toMatch(/^⚠ Plano de teste \(sem IA\)/);
+    expect(chat[1].text.length).toBeLessThan(200);
     expect(chat.at(-1)!.text).toMatch(/Relatório/);
   }, 120000);
 

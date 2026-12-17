@@ -41,7 +41,7 @@ function redactDeep<T>(v: T): T {
 }
 
 export function emptyState(): State {
-  return { version: 1, chat: [], proposals: [], reports: [], agents: [], missions: [], tasks: [], sessions: [], grants: [], settings: { maxGlobalSessions: 8, autoApprove: { enabled: false } } };
+  return { version: 1, chat: [], proposals: [], reports: [], agents: [], missions: [], tasks: [], sessions: [], grants: [], settings: { setupPending: true, maxGlobalSessions: 8, autoApprove: { enabled: false } } };
 }
 
 /** Local history: state.json (atomic writes) + events.jsonl (append-only). */
@@ -86,6 +86,7 @@ export class Store {
       for (const g of this.state.grants) if (g.status === 'granted' || g.status === 'pending') g.status = 'revoked';
       this.state.clients = [];
       this.state.settings.autoApprove = { enabled: false };
+      this.state.settings.autonomy = { enabled: false };
       if (fs.existsSync(this.stateFile)) fs.copyFileSync(this.stateFile, this.stateFile + '.' + newId('corrupt'), fs.constants.COPYFILE_EXCL);
       this.save();
       this.emit({ kind: 'action', action: 'state_recovered', measured: true, data: { message: 'Histórico recuperado da cópia local. Revise as missões e reconecte as CLIs.' } });
@@ -140,6 +141,35 @@ export class Store {
     if (this.recent.length > 5000) this.recent.splice(0, this.recent.length - 5000);
     for (const l of this.listeners) l(ev);
     return ev;
+  }
+
+  /** Drop events for good, from memory and from events.jsonl (the owner deleted what they belong to).
+   *  Lines that can't be parsed are kept: never hide history that isn't ours to judge. */
+  forgetEvents(match: (e: JlEvent) => boolean): number {
+    const before = this.recent.length;
+    this.recent = this.recent.filter((e) => !match(e));
+    let dropped = before - this.recent.length;
+    if (fs.existsSync(this.eventsFile)) {
+      const lines = fs.readFileSync(this.eventsFile, 'utf8').split('\n').filter((l) => l.trim());
+      const keep = lines.filter((line) => {
+        try {
+          return !match(JSON.parse(line));
+        } catch {
+          return true;
+        }
+      });
+      dropped = Math.max(dropped, lines.length - keep.length);
+      if (keep.length !== lines.length) this.writeAtomic(this.eventsFile, keep.map((l) => l + '\n').join(''));
+    }
+    return dropped;
+  }
+
+  /** Save, and make the backup copy match too, so deleted data doesn't survive in state.backup.json. */
+  saveClean(): void {
+    const next = JSON.stringify(this.state, null, 2);
+    this.writeAtomic(this.stateFile, next);
+    this.writeAtomic(this.backupFile, next);
+    this.committed = next;
   }
 
   events(filter: { missionId?: string; agentId?: string; taskId?: string; since?: string; limit?: number } = {}): JlEvent[] {

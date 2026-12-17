@@ -189,6 +189,27 @@ async function main() {
     const after=await pixels();
     check('Reflexos acompanham o ponteiro',before[0]!==after[0]&&after[1]===0);
     await capture('sede');
+    await evaluate(() => {
+      const sel = document.querySelector('#ask-executor');
+      sel.value='codex-cli'; sel.dispatchEvent(new Event('change'));
+      document.querySelector('#tune').click();
+    });
+    check('Configurações de IA abertas',await until(()=>evaluate(()=>document.querySelector('#tuning').open)));
+    await capture('modelo');
+    check('Modelo e esforço aplicados à próxima missão',await evaluate(()=>{
+      const m=document.querySelector('#tune-model');
+      m.value='*'; m.dispatchEvent(new Event('change'));
+      document.querySelector('#custom-model').value='modelo-teste';
+      document.querySelector('#tune-effort').value='high';
+      document.querySelector('#tune-form').requestSubmit();
+      return document.querySelector('#tune').textContent.includes('modelo-teste · Alto');
+    }));
+    await evaluate(()=>{
+      document.querySelector('#ask-text').value='travou denovo porque';
+      document.querySelector('#ask').requestSubmit();
+    });
+    check('Pergunta de diagnóstico abre o relatório local',await evaluate(()=>!!document.querySelector('.workspace.with-report #report-pane:not([hidden]) #report-content h3')) && d.svc.state.missions.length===1);
+    await click('#close-report');
     await click('#glass-mode');
     check('Modo opaco oculta o fundo',await evaluate(()=>getComputedStyle(document.querySelector('#optics')).display==='none'&&document.querySelector('#glass-mode').getAttribute('aria-pressed')==='false'));
     await capture('opaco');
@@ -216,9 +237,8 @@ async function main() {
     const field=document.querySelector('#ask-text');
     field.value='Onde tá o relatório e os arquivos?';
     document.querySelector('#ask').requestSubmit();
-    const dialog=document.querySelector('#diff');
-    const ok=dialog.open && !!dialog.querySelector('#report-mission') && !!dialog.querySelector('#report-download');
-    if (dialog.open) dialog.close();
+    const dialog=document.querySelector('#report-pane');
+    const ok=!dialog.hidden && !!dialog.querySelector('#download-zip') && !!dialog.querySelector('.result-row');
     return ok;
   });
   check('Consulta de relatório sem nova missão',reportVisible && baseline.missions===d.svc.state.missions.length && baseline.sessions===d.svc.state.sessions.length);
@@ -231,7 +251,9 @@ async function main() {
       item.once('done',(_event,state)=>{clearTimeout(timeout);resolve(state==='completed');});
     });
   });
+  await capture('relatorio');
   await click('#download-zip');
+  await click('#close-report');
   check('Download ZIP pelo painel',await download && fs.existsSync(zipFile) && fs.readFileSync(zipFile).subarray(0,2).toString()==='PK');
   await verifyViewport(1366, 850);
   await verifyViewport(950, 740);

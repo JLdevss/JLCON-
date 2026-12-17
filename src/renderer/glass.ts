@@ -87,7 +87,7 @@ function createOptics(canvas: HTMLCanvasElement) {
     gl.uniform1f(radius,0);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.enable(gl.SCISSOR_TEST);
-    for(const el of document.querySelectorAll<HTMLElement>('.top,.mission-bar,.office-wrap,.side,#integrations section,#events,.tabs button.on,.side-tabs button.on,#ask,dialog[open]')){
+    for(const el of document.querySelectorAll<HTMLElement>('.top,.mission-bar,.office-wrap,#report-pane:not([hidden]),.side,#integrations section,#events,.tabs button.on,.side-tabs button.on,#ask,dialog[open]')){
       const b=el.getBoundingClientRect();
       if(b.width<2||b.height<2||b.bottom<0||b.top>h)continue;
       const r=parseFloat(getComputedStyle(el).borderTopLeftRadius)||20;
@@ -155,7 +155,7 @@ export function installGlass(){
     schedule();
   },{passive:true});
   const ro=new ResizeObserver(schedule);
-  document.querySelectorAll('.top,.mission-bar,.side,.office-wrap,#grants,#accept-banner,#integrations,#events,#ask').forEach(el=>ro.observe(el));
+  document.querySelectorAll('.top,.mission-bar,.side,.office-wrap,#grants,#accept-banner,#autonomy-banner,#integrations,#events,#ask').forEach(el=>ro.observe(el));
   for(const event of ['resize','scroll','click','focusin','visibilitychange'])window.addEventListener(event,schedule,{capture:true,passive:true});
   const selected = () => {
     for(const b of document.querySelectorAll('.tabs button,.side-tabs button,.floor-nav button')){

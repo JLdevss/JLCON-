@@ -4,9 +4,10 @@ import { box, canvasTex, fit, FONT, geo, mat, mesh, rounded, rr } from './hq-pri
 type Context = CanvasRenderingContext2D;
 type PlateKind = 'floor' | 'street' | 'roof' | 'reception' | 'board';
 
-// The real JL Devs logo (green glass "JL."), cut out of build/jl-logo.jpg with a transparent background.
+// The JL CON mark (blue glass "JL", the same SVG as the app and Windows icon) without its plate, trimmed to the
+// letters. `npm run icon` regenerates it from src/renderer/jl-mark.svg together with the other icons.
 const LOGO = new Image();
-LOGO.src = 'jl-logo-sign.png';
+LOGO.src = 'jl-con-sign.png';
 const waiting: (() => void)[] = [];
 LOGO.onload = () => waiting.splice(0).forEach((repaint) => repaint());
 
@@ -37,9 +38,12 @@ function artwork(height: number, paint: (g: Context) => void) {
 /** Use the transparent artwork at its native aspect ratio. No shadow pass on the glass. */
 function logo(g: Context, x: number, y: number, width: number) {
   if (!LOGO.complete || !LOGO.naturalWidth) return;
-  const height = width * LOGO.naturalHeight / LOGO.naturalWidth;
+  // Fit inside the box the signs were laid out for (a 448×265 artwork), whatever the mark's own proportions.
+  const box = { w: width, h: width * 265 / 448 };
+  const s = Math.min(box.w / LOGO.naturalWidth, box.h / LOGO.naturalHeight);
+  const w = LOGO.naturalWidth * s, h = LOGO.naturalHeight * s;
   g.imageSmoothingQuality = 'high';
-  g.drawImage(LOGO, x - width / 2, y - height / 2, width, height);
+  g.drawImage(LOGO, x - w / 2, y - h / 2, w, h);
 }
 
 // Five channel letters, in sign-artwork units, with a common cap height of 92.

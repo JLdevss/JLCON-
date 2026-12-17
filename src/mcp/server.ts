@@ -27,7 +27,7 @@ const REAL = ['codex-cli', 'claude-code', 'hermes', 'gemini-cli', 'grok-build', 
 // The scripted test provider is offered only in test runs (JLCON_ALLOW_SIMULATED=1), never to a normal AI client.
 const TEST = process.env.JLCON_ALLOW_SIMULATED === '1';
 const providers = TEST ? z.enum([...REAL, 'simulated']) : z.enum(REAL);
-const tools = z.array(z.enum(['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request']));
+const tools = z.array(z.enum(['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request', 'pc.full', 'desk.full']));
 
 tool(
   'send_to_manager',
@@ -106,6 +106,13 @@ tool(
   'Pede ao usuário autorização para um agente usar o Deskcrew em janelas específicas desta missão. Só o usuário, na interface, pode aprovar.',
   { missionId: z.string().optional(), agentId: z.string().optional(), windows: z.array(z.string()).min(1), reason: z.string() },
   'requestDesk',
+);
+tool(
+  'desktop_act',
+  'Controla o desktop com o seu próprio cursor (Deskcrew): abrir apps, ler janelas, clicar, digitar, teclas. Exige a Autonomia total ligada pelo dono e aprovação para a missão (pedida automaticamente na primeira chamada). Exemplos: {"command":"launch","args":["brave","https://youtube.com"]}, {"command":"see","window":"YouTube"}, {"command":"click","window":"YouTube","args":["Pesquisar"]}, {"command":"type","args":["ai engineering"]}, {"command":"key","args":["enter"]}.',
+  { command: z.string(), args: z.array(z.string()).max(40).optional(), window: z.string().optional() },
+  'deskAct',
+  (a) => ({ command: a.command, args: a.args ?? [], window: a.window }),
 );
 tool('desktop_click', 'Clica num controle (por nome) numa janela autorizada, como o próprio agente. Só funciona com autorização concedida.', { window: z.string(), target: z.string() }, 'deskAct', (a) => ({
   ...a,

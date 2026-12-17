@@ -1,3 +1,4 @@
+import { cliTuning } from '../core/execution.js';
 import { redact } from '../core/store.js';
 import type { Adapter, AdapterEvent, RunContext, RunOutcome } from './types.js';
 import { runJsonl } from './process.js';
@@ -51,23 +52,31 @@ export const claudeAdapter: Adapter = {
     // Restricted file tools are confined to the worktree. The daemon runs the approved
     // verifier separately. Never add Bash or PowerShell to the restricted tool list.
     const builtin = tools.includes('fs.write') ? ['Read', 'Glob', 'Grep', 'Edit', 'Write'] : [];
+    // Autonomia total (approved by the owner for this mission): every built-in tool, no permission checks.
+    const full = ctx.fullAccess === true;
     const mcp = [
       ...(tools.includes('jlcon.read') ? ['whoami', 'get_progress', 'get_metrics', 'get_events', 'read_delivery'] : []),
       ...(tools.includes('jlcon.delegate') ? ['assign_task'] : []),
       ...(tools.includes('desk.request') ? ['request_desktop_access', 'desktop_click'] : []),
+      ...(tools.includes('desk.full') ? ['desktop_act'] : []),
     ];
-    const args = [...bin.prefixArgs, '-p', '--output-format', 'stream-json', '--verbose', '--restricted',
-      '--strict-mcp-config', '--no-session-persistence', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
-      '--tools', builtin.join(',')];
-    const allow = [...builtin];
+    const args = full
+      ? [...bin.prefixArgs, '-p', '--output-format', 'stream-json', '--verbose',
+        '--strict-mcp-config', '--no-session-persistence', '--permission-mode', 'bypassPermissions', '--permission-prompts', 'none',
+        '--tools', 'default']
+      : [...bin.prefixArgs, '-p', '--output-format', 'stream-json', '--verbose', '--restricted',
+        '--strict-mcp-config', '--no-session-persistence', '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
+        '--tools', builtin.join(',')];
+    const allow = full ? [] : [...builtin];
     if (ctx.jlconMcp && mcp.length) {
       // Inline configuration contains a path to the scoped token, never its value.
       // No shared .mcp file remains after cancellation or a failed launch.
       args.push('--mcp-config', JSON.stringify({ mcpServers: { jlcon: ctx.jlconMcp } }));
       allow.push(...mcp.map((name) => `mcp__jlcon__${name}`));
-    } else args.push('--safe-mode');
+    } else if (!full) args.push('--safe-mode');
     if (allow.length) args.push('--allowedTools', allow.join(','));
     if (ctx.agent.model) args.push('--model', ctx.agent.model);
+    args.push(...cliTuning('claude-code', ctx.agent));
     let session: string | undefined, hint: string | undefined;
     let summary = '', failure = false, received = false;
     let usage: Record<string, number> | undefined;
