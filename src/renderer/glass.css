@@ -141,3 +141,6 @@ html[data-surface=opaque] button.on{background:#205a6c;border-color:#91f1e6}
 @media(max-width:415px){.preferences{margin-left:auto}#glass-mode span,.tabs svg{display:none}.tabs button{padding-inline:4px}.brand{font-size:14px}#btn-accept-all{padding:6px 8px}.hq-status{max-width:44%}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 @media(forced-colors:active){#optics{display:none}button,select,input,textarea{border:1px solid ButtonText}.on{outline:2px solid Highlight}}
+/* "Autonomia total" stays red on glass too (the amber .accept-banner rule above would win otherwise) */
+.accept-banner.autonomy-banner{background:#3a1116e0;border-color:#ff4d5ecc;color:#ffd9dd}
+.accept-banner.autonomy-banner b{color:#ff8a95}

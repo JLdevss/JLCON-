@@ -1,6 +1,6 @@
 {
   "name": "jlcon",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "JL CON — microempresa de IA local",
   "main": "dist/main.cjs",
   "scripts": {

@@ -28,18 +28,26 @@ function ico(svg) {
   });
   return Buffer.concat([head, ...frames]);
 }
+const mark = source.replace(/<g id="plate">[\s\S]*?(?=<g id="monogram")/, '');
+if (mark === source) throw Error('Camada do ícone ausente');
+// The 3D headquarters' signs: the monogram without its plate, cropped to the letters (transparent around them).
+function signPng(svg, size) {
+  const r = new Resvg(svg, { fitTo: { mode: 'width', value: size } });
+  const box = r.getBBox();
+  if (box) r.cropByBBox(box);
+  return r.render().asPng();
+}
 const windows = ico(source);
 write('build/icon.ico', windows);
 write('build/icon.png', png(source, 1024));
 write('src/renderer/jl-mark.png', png(source, 256));
+write('src/renderer/jl-con-sign.png', signPng(mark, 640));
 write('site/jl-mark.svg', source + '\n');
 
 if (process.argv[2]) {
   const target = path.resolve(process.argv[2]);
   fs.mkdirSync(target, { recursive: true });
   const save = (name, data) => fs.writeFileSync(path.join(target, name), data);
-  const mark = source.replace(/<g id="plate">[\s\S]*?(?=<g id="monogram")/, '');
-  if (mark === source) throw Error('Camada do ícone ausente');
   // Lettering is outlined to keep the signature independent of fonts.
   const signature = (fill) => mark.replace('width="512" height="512" viewBox="0 0 512 512"',
     'width="1420" height="400" viewBox="0 52 1420 400"').replace('</svg>',
