@@ -76,9 +76,14 @@ export function makeRpc(svc: Service, mgr?: Manager, opts: { mcpEnv?: Record<str
     getSettings: (p) => {
       assertCan(p, 'read');
       const s = svc.state.settings;
-      return { maxGlobalSessions: s.maxGlobalSessions, autoApprove: { enabled: s.autoApprove?.enabled === true, by: s.autoApprove?.by, since: s.autoApprove?.since } };
+      return {
+        maxGlobalSessions: s.maxGlobalSessions,
+        autoApprove: { enabled: s.autoApprove?.enabled === true, by: s.autoApprove?.by, since: s.autoApprove?.since },
+        autonomy: { enabled: s.autonomy?.enabled === true, by: s.autonomy?.by, since: s.autonomy?.since },
+      };
     },
     setAutoApprove: (p, a) => svc.setAutoApprove(p, a.enabled === true),
+    setAutonomy: (p, a) => svc.setAutonomy(p, a.enabled === true),
     setGlobalLimit: (p, a) => {
       assertCan(p, 'mission.control');
       const n = Number(a.maxGlobalSessions);

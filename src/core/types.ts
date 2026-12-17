@@ -20,9 +20,17 @@ export type AgentTool =
   | 'shell' // run commands inside its sandbox (provider-enforced)
   | 'jlcon.delegate' // open subtasks inside its mission (scoped token)
   | 'jlcon.read' // read mission progress
-  | 'desk.request'; // ask the human for desktop control (never grants itself)
+  | 'desk.request' // ask the human for desktop control (never grants itself)
+  /** Acesso total ao PC: arquivos fora da cópia da missão, rede e comandos sem sandbox do provedor.
+   *  Only takes effect while the owner keeps "Autonomia total" on AND approved it for that mission. */
+  | 'pc.full'
+  /** Desktop inteiro: qualquer janela e todos os comandos do Deskcrew (digitar, teclas, abrir apps…).
+   *  Same double gate as pc.full. */
+  | 'desk.full';
 
-export const ALL_AGENT_TOOLS: AgentTool[] = ['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request'];
+export const ALL_AGENT_TOOLS: AgentTool[] = ['fs.write', 'shell', 'jlcon.delegate', 'jlcon.read', 'desk.request', 'pc.full', 'desk.full'];
+/** What "Autonomia total" adds to every agent while it is on (restored exactly when it is turned off). */
+export const AUTONOMY_TOOLS: AgentTool[] = ['fs.write', 'shell', 'jlcon.read', 'jlcon.delegate', 'desk.request', 'pc.full', 'desk.full'];
 
 /** Visual identity in the office (fiction, editable). Never derived from or mixed with measured activity. */
 export interface AgentLook {
@@ -46,6 +54,8 @@ export interface AgentProfile {
   provider: ProviderId;
   model?: string;
   tools: AgentTool[];
+  /** Tools held before "Autonomia total" widened them; restored when the owner turns it off. */
+  toolsBeforeAutonomy?: AgentTool[];
   floor: string; // equipe / andar
   createdBy: string; // 'ui' | 'cli:<who>' | 'mcp:<client>' | 'agent:<id>'
   createdAt: string;
@@ -143,6 +153,8 @@ export interface Session {
   status: 'starting' | 'running' | 'ended';
   startedAt: string;
   endedAt?: string;
+  /** Ran without the provider sandbox (Autonomia total + pc.full + approved for the mission). */
+  fullAccess?: boolean;
 }
 
 export type EventKind = 'mission' | 'session' | 'agent' | 'action' | 'result' | 'artifact' | 'permission' | 'queue' | 'desk';
@@ -166,7 +178,9 @@ export interface DeskGrant {
   id: string;
   missionId: string;
   agentId: string;
-  windows: string[]; // exact window titles authorised
+  windows: string[]; // exact window titles authorised ('*' only for scope 'desktop')
+  /** 'windows' (default): exact titles. 'pc': run without sandbox. 'desktop': any window, every Deskcrew command. */
+  scope?: 'windows' | 'pc' | 'desktop';
   status: 'pending' | 'granted' | 'denied' | 'revoked';
   reason: string;
   requestedBy: string;
@@ -245,6 +259,9 @@ export interface State {
     toolPaths?: Record<string, string>;
     /** "Aceitar tudo" (owner opt-in, off by default). Missing = off. */
     autoApprove?: { enabled: boolean; by?: string; since?: string };
+    /** "Autonomia total" (owner opt-in, off by default): agents may get full PC/desktop access, approved per
+     *  mission by the owner (or automatically when "Aceitar tudo" is also on). Missing = off. */
+    autonomy?: { enabled: boolean; by?: string; since?: string };
   };
   /** AI CLIs connected through "Conectar MCP": one operator identity each (only the token hash is kept). */
   clients?: { provider: string; name: string; tokenHash: string; createdAt: string; auto?: boolean; backup?: string }[];

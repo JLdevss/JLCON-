@@ -16,7 +16,7 @@
       <button data-tab="integrations"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3v5m5-5v5M4 8h11v3a5.5 5.5 0 0 1-11 0zM9.5 17v1a3 3 0 0 0 3 3H17a3 3 0 0 0 3-3v-5"/></svg>Integrações</button>
       <button data-tab="events"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>Eventos</button>
     </nav>
-    <div class="preferences"><button id="glass-mode" aria-label="Liquid Glass" aria-pressed="true"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2C9 7 5 10 5 14a7 7 0 0 0 14 0c0-4-4-7-7-12ZM8 14q0 3 3 4"/></svg><span>Vidro</span></button><button id="btn-accept-all" class="accept-all" aria-pressed="false" title="Aceitar automaticamente reatribuições, pedidos de janela e buscar CLIs nos discos locais">Aceitar tudo: desligado</button></div>
+    <div class="preferences"><button id="glass-mode" aria-label="Liquid Glass" aria-pressed="true"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2C9 7 5 10 5 14a7 7 0 0 0 14 0c0-4-4-7-7-12ZM8 14q0 3 3 4"/></svg><span>Vidro</span></button><button id="btn-accept-all" class="accept-all" aria-pressed="false" title="Aceitar automaticamente reatribuições, pedidos de janela e buscar CLIs nos discos locais">Aceitar tudo: desligado</button><button id="btn-autonomy" class="accept-all autonomy" aria-pressed="false" title="Deixar os agentes fazerem tudo neste computador, com sua aprovação por missão">Autonomia total: desligada</button></div>
   </header>
     <div class="mission-bar"><label for="mission" class="mission-label"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9M12 7a5 5 0 1 0 5 5m-5 0L21 3m-4 0h4v4"/></svg>Missão</label>
       <select id="mission"></select>
@@ -27,6 +27,8 @@
       <button id="btn-cancel" class="danger"> <svg viewBox="0 0 24 24" fill="none" width="18" height="18" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12m0-12L6 18"/></svg>Cancelar</button>
     </div>
   <div id="accept-banner" class="accept-banner hidden" role="status"><b>ACEITAR TUDO LIGADO.</b> Reatribuições com as mesmas permissões e pedidos de controle das janelas que o próprio agente nomeou são aceitos automaticamente. Conectar por MCP exige confirmação. Continua proibido: publicar, enviar mensagens, fazer transações, ler chaves fora do cofre ou um agente ampliar as próprias permissões. <button id="btn-accept-off" class="small">Desligar agora</button></div>
+
+  <div id="autonomy-banner" class="accept-banner autonomy-banner hidden" role="status"><b>AUTONOMIA TOTAL LIGADA.</b> Os agentes podem usar o PC inteiro e o desktop, com sua aprovação por missão (automática com Aceitar tudo). O gerente decide sozinho. <button id="btn-autonomy-off" class="danger small">Parar tudo agora</button></div>
 
   <section id="grants"></section>
 

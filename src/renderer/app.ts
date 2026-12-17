@@ -175,7 +175,12 @@ function renderDeliveries() {
   report.className="small"; report.textContent="Ver relatório"; report.onclick=showDeliveryReport;
   const final = ['done','failed','cancelled'].includes(item.mission.status);
   if (!names.length) {
-    if(final) {
+    // Desktop missions deliver actions on the screen, not files: no "nothing delivered" warning for them.
+    const desktopOnly = (item.tasks||[]).length>0 && (item.tasks||[]).every(t=>t.role==='desktop');
+    if(final && desktopOnly) {
+      const ok = item.mission.status==='done';
+      box.innerHTML='<div class="'+(ok?'delivery-ok':'delivery-warning')+'"><b>'+(ok?'Feito no seu computador':'Não terminou no seu computador')+'</b><br>'+(ok?'Esta missão age na tela, não grava arquivos. Veja o que foi feito em “Quem faz o quê”.':'Veja o motivo no resumo da tarefa em “Quem faz o quê”.')+'</div>';
+    } else if(final) {
       box.innerHTML='<div class="delivery-warning"><b>Nenhum arquivo entregue</b><br>Esta missão terminou sem alterações verificadas no Git. Confira o resumo de cada tarefa em “Quem faz o quê”.</div>';
     }
     if(final) box.append(report);
@@ -249,8 +254,16 @@ function renderGrants() {
   $('#grants').innerHTML = grants
     .map((g) => {
       const a = agents.find((x) => x.id === g.agentId);
-      const head = `<b data-fg="${esc(a?.color)}">${esc(a?.name)}</b> ${g.status === 'pending' ? 'pede' : 'tem'} controle do desktop em: <b>${g.windows.map(esc).join(', ')}</b> <span class="note">— ${esc(g.reason)} (pedido por ${esc(g.requestedBy)})</span>`;
-      const btns = g.status === 'pending' ? `<button class="primary small" data-g="${g.id}" data-d="granted">Autorizar só estas janelas</button><button class="small" data-g="${g.id}" data-d="denied">Negar</button>` : `<button class="danger small" data-g="${g.id}" data-d="revoked">Revogar</button>`;
+      const verb = g.status === 'pending' ? 'pede' : 'tem';
+      const what =
+        g.scope === 'pc'
+          ? `<b>acesso total ao PC</b> nesta missão (arquivos, rede, comandos e o desktop)`
+          : g.scope === 'desktop'
+            ? `<b>controle do desktop inteiro</b> nesta missão`
+            : `controle do desktop em: <b>${g.windows.map(esc).join(', ')}</b>`;
+      const head = `<b data-fg="${esc(a?.color)}">${esc(a?.name)}</b> ${verb} ${what} <span class="note">— ${esc(g.reason)}</span>`;
+      const yes = g.scope === 'pc' || g.scope === 'desktop' ? 'Autorizar nesta missão' : 'Autorizar só estas janelas';
+      const btns = g.status === 'pending' ? `<button class="primary small" data-g="${g.id}" data-d="granted">${yes}</button><button class="small" data-g="${g.id}" data-d="denied">Negar</button>` : `<button class="danger small" data-g="${g.id}" data-d="revoked">Revogar</button>`;
       return `<div class="grant ${g.status}">${head}<span class="grant-actions">${btns}</span></div>`;
     })
     .join('');
@@ -580,6 +593,8 @@ const TOOLS: [string, string][] = [
   ['jlcon.read', 'ler progresso da missão'],
   ['jlcon.delegate', 'abrir subtarefas'],
   ['desk.request', 'pedir controle do desktop'],
+  ['pc.full', 'acesso total ao PC (com Autonomia total)'],
+  ['desk.full', 'controlar o desktop inteiro (com Autonomia total)'],
 ];
 
 // ───────── agent side panel (opens when a character is clicked; the scene stays visible) ─────────
@@ -722,7 +737,41 @@ async function setAcceptAll(on: boolean) {
 }
 $('#btn-accept-all').addEventListener('click', () => void setAcceptAll(!acceptAll));
 $('#btn-accept-off').addEventListener('click', () => void setAcceptAll(false));
-void rpc<{ autoApprove: { enabled: boolean } }>('getSettings').then((s) => showAcceptAll(s.autoApprove.enabled)).catch(() => showAcceptAll(false));
+void rpc<{ autoApprove: { enabled: boolean }; autonomy?: { enabled: boolean } }>('getSettings')
+  .then((s) => (showAcceptAll(s.autoApprove.enabled), showAutonomy(s.autonomy?.enabled === true)))
+  .catch(() => (showAcceptAll(false), showAutonomy(false)));
+
+// ───────── "Autonomia total" (owner opt-in, off by default; "Parar tudo" takes everything back) ─────────
+let autonomyOn = false;
+function showAutonomy(on: boolean) {
+  autonomyOn = on;
+  const b = $<HTMLButtonElement>('#btn-autonomy');
+  b.textContent = on ? 'Autonomia total: LIGADA' : 'Autonomia total: desligada';
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  $('#autonomy-banner').classList.toggle('hidden', !on);
+}
+async function setAutonomy(on: boolean) {
+  const msg = [
+    'Ligar “Autonomia total”?',
+    '',
+    'Os agentes passam a poder fazer tudo neste computador:',
+    '• trabalhar fora da cópia da missão, usar a internet e rodar comandos sem a sandbox do Codex, do Claude e do Gemini;',
+    '• controlar o desktop inteiro com o Deskcrew: abrir programas, clicar, digitar e ler qualquer janela;',
+    '• o gerente decide sozinho: contrata agentes e passa tarefas travadas para outro, sem perguntar.',
+    '',
+    'Cada missão ainda pede a sua aprovação na primeira vez. Com “Aceitar tudo” ligado, ela é aprovada sozinha.',
+    'Atenção: com acesso total, o agente roda como o seu usuário do Windows. Ele consegue ler qualquer arquivo seu,',
+    'inclusive o cofre de chaves e os acessos da JL CON. Só ligue com IAs em que você confia.',
+    'Tudo o que os agentes fazem pelo Deskcrew fica nos eventos (textos digitados aparecem só pelo tamanho).',
+    '“Parar tudo” desliga na hora: devolve as permissões de antes, revoga as aprovações e pausa as missões que usavam o acesso.',
+  ].join('\n');
+  if (on && !confirm(msg)) return;
+  const r = await act(() => rpc<{ autonomy?: { enabled: boolean } }>('setAutonomy', { enabled: on }));
+  if (r) showAutonomy(r.autonomy?.enabled === true);
+}
+$('#btn-autonomy').addEventListener('click', () => void setAutonomy(!autonomyOn));
+$('#btn-autonomy-off').addEventListener('click', () => void setAutonomy(false));
 
 async function renderEvents() {
   if (!$('#tab-events').classList.contains('on')) return;

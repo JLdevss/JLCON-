@@ -13,6 +13,8 @@ export interface RunContext {
   jlconMcp?: { command: string; args: string[]; env: Record<string, string> };
   onEvent: (e: AdapterEvent) => void;
   signal: AbortSignal;
+  /** Run without the provider sandbox: the owner turned on "Autonomia total" and approved it for this mission. */
+  fullAccess?: boolean;
 }
 
 export interface RunOutcome {

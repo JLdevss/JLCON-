@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 
 // Fixed OS metadata queries only. No argument comes from a folder name, a mission or a discovered program.
 const SYSTEM_QUERIES = {
@@ -239,20 +240,50 @@ export function locateClaude(): Resolved | undefined {
  * scripts/vendor-deskcrew.mjs). Relative to the running bundle (dist/*.mjs → ../vendor) and to the
  * source tree (src/adapters → ../../vendor), plus the installed app folder when Electron provides it.
  */
-export function bundledDeskcrewDirs(): string[] {
+export function bundledDeskcrewDirs(here = moduleDir()): string[] {
   const dirs: string[] = [];
-  try {
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    dirs.push(path.join(here, '..', 'vendor', 'deskcrew'), path.join(here, '..', '..', 'vendor', 'deskcrew'));
-  } catch { /* CommonJS bundle: import.meta.url is not available */ }
+  if (here) {
+    // dist/*.mjs (dev and installed app): <app>/dist → <app>/vendor. Never above the app folder.
+    dirs.push(path.join(here, '..', 'vendor', 'deskcrew'));
+    // running from source (tests): only when this file really is src/adapters/locate.ts
+    if (/[\\/]src[\\/]adapters$/i.test(here)) dirs.push(path.join(here, '..', '..', 'vendor', 'deskcrew'));
+  }
   const res = (process as { resourcesPath?: string }).resourcesPath;
   if (res) dirs.push(path.join(res, 'app', 'vendor', 'deskcrew'));
   return [...new Set(dirs.map((d) => path.resolve(d)))];
 }
-/** First regular deskcrew executable in the given folders. Only checks that the file exists. */
-export function findBundledDeskcrew(dirs: string[] = bundledDeskcrewDirs()): string | undefined {
+function moduleDir(): string | undefined {
+  try {
+    return path.dirname(fileURLToPath(import.meta.url));
+  } catch {
+    return undefined; // CommonJS bundle: import.meta.url is not available
+  }
+}
+
+/** SHA-256 of the deskcrew.exe (0.1.37, x64) that JL CON ships. Must match scripts/vendor-deskcrew.mjs. */
+export const DESKCREW_EXE_SHA256 = '628b1445c4ed995454f3690cae1839d29b977f86a7853a94a22db5c8bc054850';
+const hashCache = new Map<string, { size: number; mtimeMs: number; ok: boolean }>();
+function isPinnedDeskcrew(file: string, pinned: string): boolean {
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile()) return false;
+    const key = `${pinned}\0${file}`;
+    const hit = hashCache.get(key);
+    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return hit.ok;
+    const ok = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') === pinned;
+    hashCache.set(key, { size: st.size, mtimeMs: st.mtimeMs, ok });
+    return ok;
+  } catch {
+    return false;
+  }
+}
+/**
+ * The included Deskcrew, only if it is the exact file JL CON ships (SHA-256 checked, cached by size+mtime).
+ * A different or planted deskcrew.exe in these folders is ignored instead of being run as "included".
+ */
+export function findBundledDeskcrew(dirs: string[] = bundledDeskcrewDirs(), pinned = DESKCREW_EXE_SHA256): string | undefined {
   const exe = process.platform === 'win32' ? 'deskcrew.exe' : 'deskcrew';
-  return dirs.map((d) => path.join(d, exe)).find(regularFile);
+  return dirs.map((d) => path.join(d, exe)).find((p) => isPinnedDeskcrew(p, pinned));
 }
 
 export function locateDeskcrew(): Resolved | undefined {

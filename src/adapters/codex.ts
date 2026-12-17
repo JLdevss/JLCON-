@@ -102,12 +102,13 @@ export const codexAdapter: Adapter = {
   async run(ctx: RunContext): Promise<RunOutcome> {
     const bin = locateCodex();
     if (!bin) return { exitCode: null, summary: '', error: 'Codex CLI not found' };
-    const mode = ctx.agent.tools.includes('fs.write') ? 'workspace-write' : 'read-only';
+    // Autonomia total (approved by the owner for this mission): no sandbox, network and the whole disk.
+    const mode = ctx.fullAccess ? 'danger-full-access' : ctx.agent.tools.includes('fs.write') ? 'workspace-write' : 'read-only';
     const args = [...bin.prefixArgs, 'exec', '--json', '--ephemeral', '--ignore-user-config', '-s', mode, '-C', ctx.workdir];
     if (ctx.agent.model) args.push('-m', ctx.agent.model);
-    const winSandbox = process.platform === 'win32' ? codexWindowsSandbox() : undefined;
+    const winSandbox = process.platform === 'win32' && !ctx.fullAccess ? codexWindowsSandbox() : undefined;
     if (winSandbox) args.push('-c', `windows.sandbox=${toml(winSandbox)}`);
-    else if (process.platform === 'win32')
+    else if (process.platform === 'win32' && !ctx.fullAccess)
       ctx.onEvent({ kind: 'action', action: 'warning', data: { message: 'Sandbox do Windows do Codex não configurado ([windows] sandbox em ~/.codex/config.toml): o Codex vai rodar só-leitura e não conseguirá escrever arquivos.' } });
     if (ctx.jlconMcp) {
       args.push('-c', `mcp_servers.jlcon.command=${toml(ctx.jlconMcp.command)}`);

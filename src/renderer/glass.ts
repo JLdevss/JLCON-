@@ -155,7 +155,7 @@ export function installGlass(){
     schedule();
   },{passive:true});
   const ro=new ResizeObserver(schedule);
-  document.querySelectorAll('.top,.mission-bar,.side,.office-wrap,#grants,#accept-banner,#integrations,#events,#ask').forEach(el=>ro.observe(el));
+  document.querySelectorAll('.top,.mission-bar,.side,.office-wrap,#grants,#accept-banner,#autonomy-banner,#integrations,#events,#ask').forEach(el=>ro.observe(el));
   for(const event of ['resize','scroll','click','focusin','visibilitychange'])window.addEventListener(event,schedule,{capture:true,passive:true});
   const selected = () => {
     for(const b of document.querySelectorAll('.tabs button,.side-tabs button,.floor-nav button')){
