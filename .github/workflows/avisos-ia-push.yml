@@ -25,11 +25,12 @@ jobs:
             const repo = data.repository?.full_name;
             const commit = data.head_commit;
             const actor = data.sender?.login?.toLowerCase();
+          const allowedActors = new Set(['linhardev','jldevss']);
             const text = commit?.message;
-            if (!/^JLdevss\/[\w.-]+$/i.test(repo ?? '') || actor !== 'linhardev' ||
+            if (!/^JLdevss\/[\w.-]+$/i.test(repo ?? '') || !allowedActors.has(actor) ||
                 !['refs/heads/main','refs/heads/codigo-pc'].includes(data.ref) || data.deleted || data.created || data.forced ||
                 !/^[a-f0-9]{40}$/i.test(data.after ?? '') || commit?.id !== data.after ||
-                (commit.author?.username && commit.author.username.toLowerCase() !== actor) ||
+                (commit.author?.username && !allowedActors.has(commit.author.username.toLowerCase())) ||
                 typeof text !== 'string' || !/^JL-Report-Delivery: direct[ \t]*$/m.test(text)) return;
             const blocks = [...text.matchAll(/(?:^|\n)<!-- jl-report:(codex-lc|claude-lc) -->\s*([\s\S]{1,850}?)\s*<!-- \/jl-report -->/g)];
             if (blocks.length !== 1) return;
