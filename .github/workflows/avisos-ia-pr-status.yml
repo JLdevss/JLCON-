@@ -1,0 +1,55 @@
+name: Aviso de IA (abertura e encerramento de PR)
+on:
+  pull_request_target:
+    types: [opened, closed]
+    branches: [main, codigo-pc]
+permissions: {}
+concurrency:
+  group: jl-ai-pr-${{ github.repository }}-${{ github.event.pull_request.number }}-${{ github.event.action }}
+  cancel-in-progress: false
+jobs:
+  report:
+    if: github.repository_owner == 'JLdevss' && github.run_attempt == 1 && (github.event.action == 'opened' || github.event.pull_request.merged == false)
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      # Only use the base workflow. Never execute code from the PR.
+      - name: Enviar resumo marcado ou estado de encerramento
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.JL_REPORT_DISCORD_WEBHOOK }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const channel='1582932134543233075';
+          function prepare(e){
+            const r=e.repository?.full_name, p=e.pull_request;
+            if(r?.toLowerCase()!=='jldevss/jlcon-' ||
+              !['opened','closed'].includes(e.action) || (e.action==='closed' && p?.merged!==false) ||
+              !['main','codigo-pc'].includes(p?.base?.ref) ||
+              p.base.repo?.full_name?.toLowerCase()!==r.toLowerCase() ||
+              p.head?.repo?.full_name?.toLowerCase()!==r.toLowerCase() ||
+              p.user?.login?.toLowerCase()!=='linhardev' || !Number.isSafeInteger(p.number) || p.number<1 ||
+              typeof p.body!=='string' || p.body.length>65536) return;
+            const reports=[...p.body.matchAll(/(?:^|\n)<!-- jl-report:(codex-lc|claude-lc) -->\s*([\s\S]{1,850}?)\s*<!-- \/jl-report -->/g)];
+            if(reports.length!==1) return;
+            const summary=reports[0][2].trim();
+            if(!summary || /https?:\/\/|<@|@everyone|@here|[A-Z]:\\|\/(?:home|Users)\/|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|gh[pousr]_|github_pat_|sk-[\w-]{12,}|-----BEGIN|\x60{3}/i.test(summary)) return;
+            return {username:reports[0][1]==='claude-lc'?'Claude do LC':'Codex do LC',allowed_mentions:{parse:[]},embeds:[{
+              title:r+' / PR #'+p.number+(e.action==='opened'?' aberto':' fechado sem merge'),
+              description:e.action==='opened'?summary:'Este PR foi fechado sem integrar as mudanças.',
+              url:'https://github.com/'+r+'/pull/'+p.number,color:e.action==='opened'?5793266:10038562
+            }]};
+          }
+          const fs=require('node:fs');
+          (async()=>{
+           const body=prepare(JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')));
+           if(!body)return;
+           const hook=process.env.DISCORD_WEBHOOK_URL;
+           if(!/^https:\/\/discord\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w.-]+$/.test(hook??''))throw Error();
+           const d=await fetch(hook,{signal:AbortSignal.timeout(5000)});
+           if(!d.ok||(await d.json()).channel_id!==channel)throw Error();
+           const target=new URL(hook);target.searchParams.set('wait','true');
+           const posted=await fetch(target,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
+           if(!posted.ok||(await posted.json()).channel_id!==channel)throw Error();
+          })().catch(()=>{console.error('Entrega ao Discord nao confirmada.');process.exitCode=1;});
+          NODE
