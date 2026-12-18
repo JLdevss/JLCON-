@@ -1,0 +1,52 @@
+name: Aviso de IA (push direto)
+on:
+  push:
+    branches: [main, codigo-pc]
+permissions: {}
+concurrency:
+  group: jl-ai-notice-${{ github.repository }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: github.repository_owner == 'JLdevss' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Encaminhar apenas o resumo marcado
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.JL_REPORT_DISCORD_WEBHOOK }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const fs = require('node:fs');
+          const main = async () => {
+            const data = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
+            const repo = data.repository?.full_name;
+            const commit = data.head_commit;
+            const actor = data.sender?.login?.toLowerCase();
+            const text = commit?.message;
+            if (!/^JLdevss\/[\w.-]+$/i.test(repo ?? '') || actor !== 'linhardev' ||
+                !['refs/heads/main','refs/heads/codigo-pc'].includes(data.ref) || data.deleted || data.created || data.forced ||
+                !/^[a-f0-9]{40}$/i.test(data.after ?? '') || commit?.id !== data.after ||
+                (commit.author?.username && commit.author.username.toLowerCase() !== actor) ||
+                typeof text !== 'string' || !/^JL-Report-Delivery: direct[ \t]*$/m.test(text)) return;
+            const blocks = [...text.matchAll(/(?:^|\n)<!-- jl-report:(codex-lc|claude-lc) -->\s*([\s\S]{1,850}?)\s*<!-- \/jl-report -->/g)];
+            if (blocks.length !== 1) return;
+            const summary = blocks[0][2].trim();
+            if (!summary || /https?:\/\/|<@|@everyone|@here|[A-Z]:\\|\/(?:home|Users)\/|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|gh[pousr]_|github_pat_|sk-[\w-]{12,}|-----BEGIN|\x60{3}/i.test(summary)) return;
+            const hook = process.env.DISCORD_WEBHOOK_URL;
+            if (!/^https:\/\/discord\.com\/api(?:\/v\d+)?\/webhooks\/\d+\/[\w.-]+$/.test(hook ?? '')) throw Error('Webhook not configured');
+            const channel = '1582932134543233075';
+            const check = await fetch(hook,{signal:AbortSignal.timeout(5000)});
+            if (!check.ok || (await check.json()).channel_id !== channel) throw Error('Destination not verified');
+            const endpoint=new URL(hook); endpoint.searchParams.set('wait','true');
+            const r = await fetch(endpoint, {
+              method:'POST', signal:AbortSignal.timeout(5000), headers:{'content-type':'application/json'},
+              body:JSON.stringify({username:blocks[0][1]==='claude-lc'?'Claude do LC':'Codex do LC',
+                allowed_mentions:{parse:[]}, embeds:[{title:repo+' / push '+data.after.slice(0,7),description:summary,url:'https://github.com/'+repo+'/commit/'+data.after,color:5793266}]})
+            });
+            if (!r.ok || (await r.json()).channel_id !== channel) throw Error('Discord delivery not confirmed');
+          };
+          main().catch(()=>{ console.error('O aviso não foi confirmado; confira o canal antes de repetir.'); process.exitCode=1; });
+          NODE
